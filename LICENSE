@@ -232,5 +232,8 @@ license; nothing in Parts 1 and 2 restricts your rights to these components.
   - uBlock Origin, bundled unmodified as the ad blocker    GPL 3.0
       Raymond Hill and contributors, redistributed under GPL 3.0.
       Source: https://github.com/gorhill/uBlock
+  - Dark Reader, bundled unmodified to darken websites     MIT
+      Dark Reader Ltd and contributors.
+      Source: https://github.com/darkreader/darkreader
   - Material Symbols (icons)                               Apache 2.0
       Google, https://github.com/google/material-design-icons
