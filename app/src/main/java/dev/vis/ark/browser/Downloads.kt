@@ -59,7 +59,9 @@ object Downloads {
         @Volatile var cancel = false
         val progress: Float get() = if (total > 0) (written.toFloat() / total).coerceIn(0f, 1f) else -1f
         /** Only an http(s) address can be fetched again; a PDF of a page or a blob can't. */
-        val resumable get() = url.startsWith("http")
+        val resumable get() = url.startsWith("http") && profile == 0
+        /** The browser profile it was started in; only Personal's cookies reach the engine's own fetcher. */
+        var profile = dev.vis.ark.data.Prefs.profile
     }
 
     val items = mutableStateListOf<Item>()
@@ -168,7 +170,6 @@ object Downloads {
     }
 
     private fun start(ctx: Context, d: Active, body: java.io.InputStream, append: Boolean) {
-        d.cancel = false
         main.post {
             d.state = State.Running
             if (active[d.id] == null) { active[d.id] = d; Browser.host?.snack("Downloading ${d.name}") }
@@ -241,10 +242,25 @@ object Downloads {
     fun resume(ctx: Context, d: Active) {
         if (!d.resumable || d.state == State.Running) return
         d.state = State.Running
+        d.cancel = false
         val from = if (d.uri != null) d.written else 0L
         request(d.url, d.referrer, d.private, from).accept({ r ->
             val body = r?.body ?: run { main.post { d.state = State.Failed; persistActive() }; return@accept }
-            val partial = r.statusCode == 206 && from > 0
+            // Removed or paused while the site was answering: leave it as it is.
+            if (active[d.id] !== d || d.cancel) {
+                runCatching { body.close() }
+                main.post { if (active[d.id] === d) { d.state = State.Paused; persistActive() } }
+                return@accept
+            }
+            val code = r.statusCode
+            if (code == 416 && d.total > 0 && d.written >= d.total) { runCatching { body.close() }; main.post { finish(ctx, d, notify = true) }; return@accept }
+            // Anything but the rest of the file (206) or the whole file again (200) is an error page: keep what's saved.
+            if (code != 206 && code != 200) {
+                runCatching { body.close() }
+                main.post { d.state = State.Failed; persistActive(); Browser.host?.snack("Couldn't resume ${d.name} (the site answered $code)") }
+                return@accept
+            }
+            val partial = code == 206 && from > 0
             if (!partial) {
                 d.written = 0
                 (r.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value?.toLongOrNull())?.let { d.total = it }

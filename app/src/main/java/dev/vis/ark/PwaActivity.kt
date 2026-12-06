@@ -75,6 +75,16 @@ import org.mozilla.geckoview.GeckoView
 class PwaActivity : ComponentActivity(), Host {
     private var tab: Tab? = null
     private var app: WebApps.App? = null
+    private var view: GeckoView? = null
+    /** Ark's app lock covers web app windows too. */
+    private var locked by mutableStateOf(false)
+    private var ownSheet = false
+    private var authBusy = false
+    private var credCb: ((Boolean) -> Unit)? = null
+    private val credLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        val cb = credCb; credCb = null; authBusy = false; ownSheet = false
+        cb?.invoke(res.resultCode == RESULT_OK)
+    }
 
     private var permCb: ((Boolean) -> Unit)? = null
     private val permLauncher = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
@@ -83,6 +93,7 @@ class PwaActivity : ComponentActivity(), Host {
     }
     private var fileCb: ((Array<Uri>?) -> Unit)? = null
     private val fileLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
+        ownSheet = false
         val cb = fileCb; fileCb = null
         val d = res.data
         cb?.invoke(
@@ -111,8 +122,15 @@ class PwaActivity : ComponentActivity(), Host {
         }
         val t = Tab(System.currentTimeMillis(), false, intent.getStringExtra("url") ?: a.startUrl, initialTitle = a.name)
         t.appScope = a.scope
+        // Its page's process died: start it again in the same window.
+        t.onRecover = {
+            view?.let { v -> if (v.session != null) v.releaseSession() }
+            val s = Browser.openStandalone(t, t.url)
+            view?.setSession(s)
+        }
         tab = t
         Browser.openStandalone(t, t.url)
+        locked = Prefs.appLock
 
         setContent {
             ArkTheme {
@@ -136,13 +154,15 @@ class PwaActivity : ComponentActivity(), Host {
                         if (!t.fullscreen) {
                             Box(Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars))
                             Row(Modifier.fillMaxWidth().height(44.dp).padding(start = 16.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(t.displayTitle, color = onTheme, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
+                                // A page outside the app (a sign-in, say) shows which site it is.
+                                val away = !t.url.startsWith(a.scope) && t.url.startsWith("http")
+                                Text(if (away) t.host else t.displayTitle, color = onTheme, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f), style = androidx.compose.material3.MaterialTheme.typography.titleSmall)
                                 IconButton(onClick = { Browser.newTab(t.url); openArk() }) { MIcon(Sym.OpenInBrowser, "Open in Ark", tint = onTheme) }
                             }
                             if (t.loading && !splash) LinearProgressIndicator(progress = { t.progress / 100f }, modifier = Modifier.fillMaxWidth().height(2.dp), color = onTheme, trackColor = theme)
                         }
                         AndroidView(
-                            factory = { ctx -> GeckoView(ctx).also { v -> t.session?.let { v.setSession(it) } } },
+                            factory = { ctx -> GeckoView(ctx).also { v -> view = v; t.session?.let { v.setSession(it) } } },
                             modifier = Modifier.weight(1f).fillMaxWidth().navigationBarsPadding(),
                         )
                     }
@@ -158,12 +178,49 @@ class PwaActivity : ComponentActivity(), Host {
                         ctxReq?.let { r -> ContextMenuContent(r.tab, r.el, onDone = { Browser.pop(r) }) }
                     }
                     PromptHost()
+                    if (locked) Box(Modifier.fillMaxSize().background(androidx.compose.material3.MaterialTheme.colorScheme.surface), contentAlignment = Alignment.Center) {
+                        androidx.compose.material3.FilledTonalButton(onClick = { unlock() }) { MIcon(Sym.Fingerprint, null); Spacer(Modifier.size(8.dp)); Text("Unlock") }
+                    }
                 }
             }
         }
     }
 
     override fun onResume() { super.onResume(); Browser.host = this; tab?.session?.setActive(true) }
+
+    override fun onStart() {
+        super.onStart()
+        if (locked && !authBusy) window.decorView.post { if (locked) unlock() }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        if (Prefs.appLock && !ownSheet && !authBusy && !isChangingConfigurations) locked = true
+    }
+
+    private fun unlock() = authenticate("Unlock ${app?.name ?: "Ark"}") { ok -> if (ok) locked = false }
+
+    /** Fingerprint, face or the phone's screen lock; straight through when the phone has no lock. */
+    private fun authenticate(title: String, cb: (Boolean) -> Unit) {
+        val km = getSystemService(android.app.KeyguardManager::class.java)
+        if (km == null || !km.isDeviceSecure) { cb(true); return }
+        if (authBusy) return
+        authBusy = true
+        if (Build.VERSION.SDK_INT >= 30) {
+            android.hardware.biometrics.BiometricPrompt.Builder(this).setTitle(title)
+                .setAllowedAuthenticators(android.hardware.biometrics.BiometricManager.Authenticators.BIOMETRIC_WEAK or android.hardware.biometrics.BiometricManager.Authenticators.DEVICE_CREDENTIAL)
+                .build().authenticate(android.os.CancellationSignal(), mainExecutor, object : android.hardware.biometrics.BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) { authBusy = false; cb(true) }
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) { authBusy = false; cb(false) }
+                })
+        } else {
+            @Suppress("DEPRECATION")
+            val i = km.createConfirmDeviceCredentialIntent(title, null)
+            if (i == null) { authBusy = false; cb(true); return }
+            credCb = cb; ownSheet = true
+            runCatching { credLauncher.launch(i) }.onFailure { authBusy = false; ownSheet = false; credCb = null; cb(false) }
+        }
+    }
     override fun onPause() { super.onPause(); tab?.session?.setActive(false) }
 
     override fun onDestroy() {
@@ -196,7 +253,8 @@ class PwaActivity : ComponentActivity(), Host {
             .setType(if (mimeTypes.size == 1) mimeTypes[0] else "*/*")
             .putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multiple)
         if (mimeTypes.size > 1) get.putExtra(Intent.EXTRA_MIME_TYPES, mimeTypes)
-        runCatching { fileLauncher.launch(Intent.createChooser(get, "Choose file")) }.onFailure { fileCb = null; cb(null) }
+        ownSheet = true
+        runCatching { fileLauncher.launch(Intent.createChooser(get, "Choose file")) }.onFailure { ownSheet = false; fileCb = null; cb(null) }
     }
 
     override fun openExternal(uri: String): Boolean {
@@ -229,7 +287,7 @@ class PwaActivity : ComponentActivity(), Host {
 
     override fun printPdf(pdf: java.io.InputStream, title: String, done: (Boolean) -> Unit) { runCatching { pdf.close() }; done(false) }
 
-    override fun verifyUser(title: String, cb: (Boolean) -> Unit) = cb(true)
+    override fun verifyUser(title: String, cb: (Boolean) -> Unit) = authenticate(title, cb)
 }
 
 /** Android's share sheet → a web app that accepts shared text (its manifest's share_target). */

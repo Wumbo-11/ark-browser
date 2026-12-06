@@ -197,6 +197,33 @@ object Browser {
     }
     fun pop(r: Req) { prompts.remove(r) }
 
+    /** Answers every waiting prompt with "no" before the queue is emptied, so nothing the engine waits on hangs. */
+    private fun dismissPrompts() {
+        prompts.toList().forEach { r ->
+            runCatching {
+                when (r) {
+                    is Req.Alert -> r.r.complete(r.p.dismiss()); is Req.Button -> r.r.complete(r.p.dismiss())
+                    is Req.Text -> r.r.complete(r.p.dismiss()); is Req.Auth -> r.r.complete(r.p.dismiss())
+                    is Req.Choice -> r.r.complete(r.p.dismiss()); is Req.ColorPick -> r.r.complete(r.p.dismiss())
+                    is Req.DateTime -> r.r.complete(r.p.dismiss()); is Req.Popup -> r.r.complete(r.p.dismiss())
+                    is Req.BeforeUnload -> r.r.complete(r.p.dismiss()); is Req.Repost -> r.r.complete(r.p.dismiss())
+                    is Req.Permission -> r.r.complete(PermissionDelegate.ContentPermission.VALUE_DENY)
+                    is Req.Media -> r.cb.reject()
+                    is Req.AddonInstall -> r.r.complete(WebExtension.PermissionPromptResponse(false, false, false))
+                    is Req.LoginSave -> r.r.complete(r.p.dismiss()); is Req.LoginSelect -> r.r.complete(r.p.dismiss())
+                    is Req.CardSave -> r.r.complete(r.p.dismiss()); is Req.CardSelect -> r.r.complete(r.p.dismiss())
+                    is Req.AddressSave -> r.r.complete(r.p.dismiss()); is Req.AddressSelect -> r.r.complete(r.p.dismiss())
+                    is Req.RelatedOrigin -> r.r.complete(r.p.dismiss()); is Req.IdpProvider -> r.r.complete(r.p.dismiss())
+                    is Req.IdpAccount -> r.r.complete(r.p.dismiss()); is Req.IdpPolicy -> r.r.complete(r.p.dismiss())
+                    is Req.Context, is Req.Confirm, is Req.Fireproof -> Unit
+                }
+            }
+        }
+        prompts.clear()
+        loginOffer?.let { runCatching { it.r.complete(it.p.dismiss()) } }
+        loginOffer = null
+    }
+
     // ---------------------------------------------------------------- tabs
 
     fun newTab(url: String?, private: Boolean = false, select: Boolean = true, parent: Tab? = null): Tab {
@@ -376,7 +403,8 @@ object Browser {
         if (id == dev.vis.ark.data.Prefs.profile) return
         saveNow(sync = true)
         tabs.forEach { Media.tabClosed(it); Listen.tabChanged(it); runCatching { it.session?.close() } }
-        tabs.clear(); closed.clear(); prompts.clear(); loginOffer = null
+        dismissPrompts()
+        tabs.clear(); closed.clear()
         current = null
         main.removeCallbacks(saver)
         lastIndex = null
@@ -392,7 +420,7 @@ object Browser {
         tabs.forEach { runCatching { it.session?.close() } }
         tabs.clear()
         closed.clear()
-        prompts.clear()
+        dismissPrompts()
         current = null
         main.removeCallbacks(saver)
         lastIndex = null
@@ -748,12 +776,6 @@ object Browser {
                     return GeckoResult.deny()
                 }
                 val scheme = request.uri.substringBefore(':').lowercase()
-                // An installed web app keeps to its own pages; a link elsewhere opens in Ark.
-                val scope = t.appScope
-                if (scope != null && (scheme == "http" || scheme == "https") && !request.uri.startsWith(scope) && !request.isRedirect) {
-                    main.post { newTab(request.uri); host?.openArk() }
-                    return GeckoResult.deny()
-                }
                 if (scheme in internalSchemes) return GeckoResult.allow()
                 val opened = host?.openExternal(request.uri) == true
                 if (!opened && scheme == "intent") {
@@ -961,6 +983,8 @@ object Browser {
     private fun recover(t: Tab, dead: GeckoSession, crashed: Boolean) {
         main.post {
             if (t.session !== dead) return@post
+            // An installed web app's window brings its own page back.
+            t.onRecover?.let { cb -> runCatching { dead.close() }; t.session = null; t.port = null; cb(); return@post }
             val wasCurrent = current === t
             Media.tabClosed(t)
             runCatching { dead.close() }

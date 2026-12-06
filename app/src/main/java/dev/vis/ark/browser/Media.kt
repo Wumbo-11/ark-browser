@@ -272,6 +272,11 @@ class MediaService : Service() {
                 else startForeground(Listen.NOTIFICATION_ID, Listen.notification())
             }
             if (!Listen.handle(a)) {
+                // Web audio still playing keeps the service in the foreground; only Listen's notification changes.
+                if (Media.isPlaying) {
+                    runCatching { getSystemService(NotificationManager::class.java).notify(Listen.NOTIFICATION_ID, Listen.notification()) }
+                    return START_NOT_STICKY
+                }
                 stopForeground(STOP_FOREGROUND_DETACH)
                 if (!Listen.active) { stopSelf(); runCatching { getSystemService(NotificationManager::class.java).cancel(Listen.NOTIFICATION_ID) } }
                 else runCatching { getSystemService(NotificationManager::class.java).notify(Listen.NOTIFICATION_ID, Listen.notification()) }

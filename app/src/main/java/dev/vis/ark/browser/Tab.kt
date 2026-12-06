@@ -69,6 +69,8 @@ class Tab(
     var manifest by mutableStateOf<JSONObject?>(null)
     /** Set for an installed web app's window: addresses outside it open in Ark instead. */
     var appScope: String? = null
+    /** For a web app's window: rebuild the page after its process died. */
+    var onRecover: (() -> Unit)? = null
     /** The space this tab belongs to (0: none). */
     var space by mutableIntStateOf(0)
 

@@ -34,8 +34,11 @@ object Ai {
     fun ready(): Boolean = when (provider.id) {
         "pollinations" -> true
         "custom" -> Prefs.aiBaseUrl.startsWith("http") && model.isNotBlank()
-        else -> Secrets.has("aiKey")
+        else -> Secrets.has(keyName())
     }
+
+    /** Each provider has its own saved key, so one is never sent to another. */
+    fun keyName(id: String = provider.id) = "aiKey.$id"
 
     /** "gpt-5-mini via OpenAI", for the small print under an answer. */
     fun label(model: String) = if (isFree) "$model via Pollinations" else "$model via ${provider.name}"
@@ -65,10 +68,14 @@ object Ai {
             .put("messages", JSONArray()
                 .put(JSONObject().put("role", "system").put("content", system))
                 .put(JSONObject().put("role", "user").put("content", user)))
-        if (isFree) body.put("referrer", "ark-browser").put("private", true)
-        else body.put("max_tokens", maxTokens)
+        // Reasoning models count their thinking against the limit, so leave room for it.
+        when {
+            isFree -> body.put("referrer", "ark-browser").put("private", true)
+            provider.id == "openai" -> body.put("max_completion_tokens", maxTokens.coerceAtLeast(8000))
+            else -> body.put("max_tokens", maxTokens.coerceAtLeast(8000))
+        }
         val headers = buildMap {
-            val key = Secrets.get("aiKey")
+            val key = Secrets.get(keyName())
             if (key.isNotBlank() && !isFree) put("Authorization", "Bearer $key")
             if (provider.id == "openrouter") { put("HTTP-Referer", "https://github.com/visiuun/ark-browser"); put("X-Title", "Ark") }
         }
@@ -87,7 +94,7 @@ object Ai {
         val json = post(
             "https://api.anthropic.com/v1/messages", body,
             mapOf(
-                "x-api-key" to Secrets.get("aiKey"),
+                "x-api-key" to Secrets.get(keyName()),
                 "anthropic-version" to "2026-10-21",
                 "anthropic-beta" to "server-side-fallback-2026-07-01",
             ),

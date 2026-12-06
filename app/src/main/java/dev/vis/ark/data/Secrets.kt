@@ -50,5 +50,6 @@ object Secrets {
         }.getOrDefault("")
     }
 
-    fun has(name: String) = Prefs.getString("secret.$name") != null
+    /** A key that can still be read (one restored from another phone can't: its Keystore key isn't here). */
+    fun has(name: String) = Prefs.getString("secret.$name") != null && get(name).isNotBlank()
 }

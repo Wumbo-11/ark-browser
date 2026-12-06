@@ -209,9 +209,13 @@ object Updater {
     /** Refuses an APK that isn't signed with Ark's own key (a tampered download, or someone else's build). */
     private fun verify(apk: File) {
         val pm = ctx.packageManager
-        val info = if (Build.VERSION.SDK_INT >= 33) pm.getPackageArchiveInfo(apk.path, android.content.pm.PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
-            else @Suppress("DEPRECATION") pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)
-        val signers = info?.signingInfo?.let { if (it.hasMultipleSigners()) it.apkContentsSigners else it.signingCertificateHistory }
+        @Suppress("DEPRECATION")
+        val flags = if (Build.VERSION.SDK_INT >= 28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
+        val info = if (Build.VERSION.SDK_INT >= 33) pm.getPackageArchiveInfo(apk.path, android.content.pm.PackageManager.PackageInfoFlags.of(flags.toLong()))
+            else @Suppress("DEPRECATION") pm.getPackageArchiveInfo(apk.path, flags)
+        @Suppress("DEPRECATION")
+        val signers = if (Build.VERSION.SDK_INT >= 28) info?.signingInfo?.let { if (it.hasMultipleSigners()) it.apkContentsSigners else it.signingCertificateHistory }
+            else info?.signatures
         if (info == null) { apk.delete(); error("the download is damaged") }
         val want = BuildConfig.UPDATE_CERT_SHA256.lowercase()
         val ok = signers?.any { s -> java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) } == want } == true

@@ -27,6 +27,14 @@ object Backup {
     private val MAGIC = byteArrayOf('A'.code.toByte(), 'R'.code.toByte(), 'K'.code.toByte(), 'B'.code.toByte(), 1)
     private const val ROUNDS = 210_000
 
+    private fun <T> onMain(f: () -> T): T? {
+        var r: T? = null
+        val done = java.util.concurrent.CountDownLatch(1)
+        android.os.Handler(android.os.Looper.getMainLooper()).post { r = runCatching(f).getOrNull(); done.countDown() }
+        done.await(10, java.util.concurrent.TimeUnit.SECONDS)
+        return r
+    }
+
     class WrongPassword : Exception("That password doesn't open this backup")
 
     private fun key(password: CharArray, salt: ByteArray): SecretKeySpec {
@@ -45,7 +53,7 @@ object Backup {
             runCatching { JSONObject(String(tabsFile(ctx, p.id).readFully())).getJSONArray("tabs") }.getOrNull()?.let { a ->
                 for (i in 0 until a.length()) a.getJSONObject(i).let { t -> tabs.put(JSONObject().put("url", t.optString("url")).put("title", t.optString("title")).put("space", t.optInt("space"))) }
             }
-            profiles.put(JSONObject().put("id", p.id).put("tabs", tabs).put("history", HistoryStore.dump(ctx, p.id)))
+            profiles.put(JSONObject().put("id", p.id).put("name", p.name).put("color", p.color).put("tabs", tabs).put("history", HistoryStore.dump(ctx, p.id)))
         }
         val o = JSONObject()
             .put("ark", dev.vis.ark.BuildConfig.VERSION_NAME)
@@ -77,15 +85,25 @@ object Backup {
         }.getOrElse { throw WrongPassword() }
         val o = JSONObject(GZIPInputStream(ByteArrayInputStream(plain)).use { String(it.readBytes(), Charsets.UTF_8) })
 
-        val here = Prefs.profile
-        o.optJSONObject("prefs")?.let { Prefs.importAll(it) }
-        Prefs.profile = here
-        val saved = o.optJSONObject("vault")?.let { Vault.importJson(it) } ?: 0
+        // This phone's profiles stay as they are; the backup's are matched to them by name (or added).
+        o.optJSONObject("prefs")?.let { p -> p.remove("profiles"); p.remove("profile"); Prefs.importAll(p) }
+        Profiles.load()
+        // Saved passwords are read on the main thread while pages autofill; change them there too.
+        var saved = 0
+        val vault = o.optJSONObject("vault")
+        if (vault != null) {
+            val done = java.util.concurrent.CountDownLatch(1)
+            android.os.Handler(android.os.Looper.getMainLooper()).post { saved = runCatching { Vault.importJson(vault) }.getOrDefault(0); done.countDown() }
+            done.await(30, java.util.concurrent.TimeUnit.SECONDS)
+        }
         var tabCount = 0
         val profiles = o.optJSONArray("profiles") ?: JSONArray()
         for (i in 0 until profiles.length()) {
             val p = profiles.getJSONObject(i)
-            val id = p.optInt("id")
+            val name = p.optString("name").ifBlank { if (p.optInt("id") == 0) "Personal" else "Restored" }
+            val id = Profiles.list.firstOrNull { it.name.equals(name, true) }?.id
+                ?: (if (p.optInt("id") == 0) 0 else null)
+                ?: onMain { Profiles.add(name, p.optInt("color", 0xFF3F6FD8.toInt()))?.id } ?: 0
             p.optJSONArray("history")?.let { HistoryStore.merge(ctx, id, it) }
             val tabs = p.optJSONArray("tabs") ?: continue
             if (tabs.length() == 0) continue

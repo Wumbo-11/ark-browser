@@ -70,6 +70,7 @@ object Listen {
         tts = TextToSpeech(ctx) { status ->
             main.post {
                 ready = status == TextToSpeech.SUCCESS
+                if (!ready) { runCatching { tts?.shutdown() }; tts = null }
                 if (ready) {
                     tts?.setAudioAttributes(AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_MEDIA).setContentType(AudioAttributes.CONTENT_TYPE_SPEECH).build())
                     tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {

@@ -229,8 +229,11 @@ object Engine {
             when {
                 ext == null && want && !darkInstalling -> {
                     darkInstalling = true
-                    installBundled("darkreader.xpi") { e -> darkInstalling = false; if (e != null) { ctrl.setAllowedInPrivateBrowsing(e, true); refreshExtensions() } }
+                    installBundled("darkreader.xpi") { e -> darkInstalling = false; if (e != null) { Prefs.darkOwned = true; ctrl.setAllowedInPrivateBrowsing(e, true); refreshExtensions() } }
                 }
+                // A Dark Reader the user added themselves (Ark 1.7 recommended it) is theirs to manage: only
+                // switched on when they ask Ark to darken sites, never switched off by Ark.
+                ext != null && !Prefs.darkOwned -> if (want && !ext.metaData.enabled) ctrl.enable(ext, WebExtensionController.EnableSource.USER).accept({ refreshExtensions() }, { })
                 ext != null && ext.metaData.enabled != want ->
                     (if (want) ctrl.enable(ext, WebExtensionController.EnableSource.USER) else ctrl.disable(ext, WebExtensionController.EnableSource.USER)).accept({ refreshExtensions() }, { })
             }

@@ -700,7 +700,7 @@ private fun Swatch(color: androidx.compose.ui.graphics.Color, name: String, sele
 private fun AiProviderDialog(onDone: () -> Unit) {
     var id by remember { mutableStateOf(Prefs.aiProvider) }
     val p = dev.vis.ark.browser.Ai.providers.first { it.id == id }
-    var key by remember { mutableStateOf(dev.vis.ark.data.Secrets.get("aiKey")) }
+    var key by remember(id) { mutableStateOf(dev.vis.ark.data.Secrets.get(dev.vis.ark.browser.Ai.keyName(id))) }
     var model by remember(id) { mutableStateOf(if (id == Prefs.aiProvider) Prefs.aiModel else "") }
     var base by remember { mutableStateOf(Prefs.aiBaseUrl) }
     val ok = when (id) {
@@ -743,7 +743,7 @@ private fun AiProviderDialog(onDone: () -> Unit) {
         confirmButton = {
             TextButton(enabled = ok, onClick = {
                 Prefs.aiProvider = id; Prefs.aiModel = model; Prefs.aiBaseUrl = base
-                dev.vis.ark.data.Secrets.put("aiKey", if (id == "pollinations") "" else key)
+                if (id != "pollinations") dev.vis.ark.data.Secrets.put(dev.vis.ark.browser.Ai.keyName(id), key)
                 onDone()
             }) { Text("Save") }
         },
