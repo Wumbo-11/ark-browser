@@ -69,6 +69,7 @@ sealed interface Sheet {
     data object Summary : Sheet
     data object Translate : Sheet
     data object Site : Sheet
+    data class Browse(val query: String) : Sheet
 }
 
 @Composable
@@ -355,7 +356,8 @@ fun ArkRoot(activity: MainActivity) {
         ArcSheet(sheet != null, onDismiss = { sheet = null }) {
             val t = Browser.current
             when (val s = sheet ?: lastSheet) {
-                is Sheet.Search -> SearchSheetContent(activity, s.prefill, s.private, s.newTab, onDone = { sheet = null })
+                is Sheet.Search -> SearchSheetContent(activity, s.prefill, s.private, s.newTab, onDone = { sheet = null }, onBrowse = { q -> sheet = Sheet.Browse(q) })
+                is Sheet.Browse -> BrowseContent(s.query, onDone = { sheet = null })
                 Sheet.Menu -> MenuSheetContent(t, ::menuAction, onDismiss = { sheet = null })
                 Sheet.Summary -> if (t != null) SummaryContent(t)
                 Sheet.Translate -> if (t != null) TranslateContent(t, onDone = { sheet = null })

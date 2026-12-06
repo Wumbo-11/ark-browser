@@ -111,7 +111,11 @@ object Prefs {
     var remoteDebugging by Pref("remoteDebugging", false)
     var uaArk by Pref("uaArk", true)                // append "Ark/<version>" to the user agent
     var autoHideBar by Pref("autoHideBar", false)  // slide the bottom bar away while scrolling down a page
-    var aiSummary by Pref("aiSummary", 0)          // 0 ask, 1 use AI (Pollinations), 2 on-device only
+    var aiSummary by Pref("aiSummary", 0)          // 0 ask, 1 use AI, 2 on-device only
+    var aiProvider by Pref("aiProvider", "pollinations") // see Ai.providers
+    var aiModel by Pref("aiModel", "")              // blank: the provider's default model
+    var aiBaseUrl by Pref("aiBaseUrl", "")          // "Other (OpenAI-compatible)" endpoint
+    var browseForMe by Pref("browseForMe", true)    // "Browse for me" button in the search sheet
 
     // Tabs
     var sleepAfter by Pref("sleepAfter", 1)        // put idle tabs to sleep after: 0 five minutes, 1 half an hour, 2 two hours, 3 never

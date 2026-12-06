@@ -78,6 +78,7 @@ fun SearchSheetContent(
     startPrivate: Boolean,
     newTab: Boolean,
     onDone: () -> Unit,
+    onBrowse: (String) -> Unit = {},
 ) {
     val cs = MaterialTheme.colorScheme
     var value by remember { mutableStateOf(TextFieldValue(prefill, TextRange(0, prefill.length))) }
@@ -127,6 +128,8 @@ fun SearchSheetContent(
         dev.vis.ark.browser.Engine.warm(Search.resolve(q))
     }
 
+    // "Browse for me" next to searches: not for addresses, not in private mode, and only when turned on.
+    val canBrowse = !private && Prefs.browseForMe && Prefs.aiSummary != 2
     fun go(text: String) {
         if (text.isBlank()) return
         Browser.open(text, inNewTab = newTab, private = private)
@@ -211,6 +214,9 @@ fun SearchSheetContent(
             } else if (Search.isUrlLike(q)) item {
                 SuggestionRow(Sym.Public, Search.resolve(q), "Go to site", onClick = { go(q) })
             }
+            if (canBrowse && !completing && !Search.isUrlLike(q)) item(key = "browse") {
+                SuggestionRow(Sym.Bolt, "Browse for me", "Reads the top results and answers “$q”", onClick = { onBrowse(q) })
+            }
             items(openTabs, key = { "t" + it.id }) { t ->
                 SuggestionRow(Sym.Tab, t.displayTitle, "Switch to tab · ${t.host}", onClick = { Browser.select(t); onDone() })
             }
@@ -218,7 +224,8 @@ fun SearchSheetContent(
                 SuggestionRow(Sym.History, h.title.ifBlank { h.url }, h.url, onClick = { go(h.url) })
             }
             items(remote, key = { "s$it" }) { s ->
-                SuggestionRow(Sym.Search, s, null, onClick = { go(s) }, onFill = { completing = false; value = TextFieldValue("$s ", TextRange(s.length + 1)) })
+                SuggestionRow(Sym.Search, s, null, onClick = { go(s) }, onFill = { completing = false; value = TextFieldValue("$s ", TextRange(s.length + 1)) },
+                    onBrowse = if (canBrowse) ({ onBrowse(s) }) else null)
             }
             if (remote.isEmpty() && !Search.isUrlLike(q)) item {
                 SuggestionRow(Sym.Search, q, "Search with ${Search.engine.name}", onClick = { go(q) })
@@ -229,7 +236,7 @@ fun SearchSheetContent(
 }
 
 @Composable
-private fun SuggestionRow(icon: String, title: String, subtitle: String?, onClick: () -> Unit, onFill: (() -> Unit)? = null) {
+private fun SuggestionRow(icon: String, title: String, subtitle: String?, onClick: () -> Unit, onFill: (() -> Unit)? = null, onBrowse: (() -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clip24().clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 10.dp),
@@ -242,6 +249,13 @@ private fun SuggestionRow(icon: String, title: String, subtitle: String?, onClic
         Column(Modifier.weight(1f)) {
             Text(title, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (subtitle != null) Text(subtitle, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (onBrowse != null) Surface(onClick = onBrowse, shape = CircleShape, color = cs.primaryContainer, modifier = Modifier.padding(start = 6.dp)) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                MIcon(Sym.Bolt, null, Modifier.size(16.dp), tint = cs.onPrimaryContainer)
+                Spacer(Modifier.width(4.dp))
+                Text("Browse", style = MaterialTheme.typography.labelLarge, color = cs.onPrimaryContainer)
+            }
         }
         if (onFill != null) IconButton(onClick = onFill) { MIcon(Sym.NorthWest, "Fill", tint = cs.onSurfaceVariant) }
         else MIcon(Sym.ArrowForward, null, Modifier.padding(end = 10.dp).size(20.dp), tint = cs.onSurfaceVariant)

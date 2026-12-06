@@ -110,6 +110,7 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
     var fireOnDialog by remember { mutableStateOf(false) }
     var fireproofDialog by remember { mutableStateOf(false) }
     var burnDialog by remember { mutableStateOf(false) }
+    var aiDialog by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     fun apply() = Engine.applySettings()
     LaunchedEffect(Unit) { Engine.refreshExtensions() }
@@ -217,13 +218,18 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
                 }
             }
 
-            item { SectionLabel("Summarize") }
+            item { SectionLabel("AI") }
             item {
                 ToggleRow(
-                    "AI summaries", Prefs.aiSummary == 1, 0, 1,
-                    "Sends the page's text to Pollinations, a free, open-source AI service, for a real summary. Off: key sentences are picked on your device. Never used in private tabs.",
+                    "AI answers & summaries", Prefs.aiSummary == 1, 0, 3,
+                    "Sends a page's text to your AI provider when you tap Summarize or Browse for me. Off: summaries are made on your device. Never used in private tabs.",
                 ) { Prefs.aiSummary = if (it) 1 else 2 }
             }
+            item {
+                val p = dev.vis.ark.browser.Ai.provider
+                ClickRow("AI provider", if (p.id == "pollinations") "Free, no account · Pollinations" else "${p.name} · ${dev.vis.ark.browser.Ai.model}" + if (!dev.vis.ark.browser.Ai.ready()) " · needs setup" else "", 1, 3) { aiDialog = true }
+            }
+            item { ToggleRow("Browse for me", Prefs.browseForMe, 2, 3, "A button in search that reads the top results and answers with sources") { Prefs.browseForMe = it } }
 
             item { SectionLabel("Privacy & security") }
             item { ChoiceGroup("Tracking protection", listOf("Off", "Standard", "Strict"), Prefs.etp, index = 0, count = 6) { Prefs.etp = it; apply() } }
@@ -400,6 +406,7 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
         confirmButton = { TextButton({ dohDialog = false }) { Text("Done") } },
     )
 
+    if (aiDialog) AiProviderDialog { aiDialog = false }
     if (clearDialog) ClearDataDialog { clearDialog = false }
     if (fireOnDialog) FireOnDialog { fireOnDialog = false }
     if (fireproofDialog) FireproofDialog { fireproofDialog = false }
@@ -418,6 +425,62 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
             TextButton({ burnDialog = false; onBack(); dev.vis.ark.browser.Fire.burn { Browser.host?.snack("Everything was erased") } }) { Text("Forget everything", color = cs.error) }
         },
         dismissButton = { TextButton({ burnDialog = false }) { Text("Cancel") } },
+    )
+}
+
+/** Pick the AI behind Summarize and Browse for me: free by default, or your own key. */
+@Composable
+private fun AiProviderDialog(onDone: () -> Unit) {
+    var id by remember { mutableStateOf(Prefs.aiProvider) }
+    val p = dev.vis.ark.browser.Ai.providers.first { it.id == id }
+    var key by remember { mutableStateOf(dev.vis.ark.data.Secrets.get("aiKey")) }
+    var model by remember(id) { mutableStateOf(if (id == Prefs.aiProvider) Prefs.aiModel else "") }
+    var base by remember { mutableStateOf(Prefs.aiBaseUrl) }
+    val ok = when (id) {
+        "pollinations" -> true
+        "custom" -> base.trim().startsWith("http") && model.isNotBlank()
+        else -> key.isNotBlank()
+    }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("AI provider") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                dev.vis.ark.browser.Ai.providers.forEach { o ->
+                    Row(Modifier.fillMaxWidth().clip(CircleShape).selectable(selected = id == o.id, role = androidx.compose.ui.semantics.Role.RadioButton) { id = o.id }.heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                        RadioButton(id == o.id, null); Spacer(Modifier.width(10.dp)); Text(o.name)
+                    }
+                }
+                if (id == "pollinations") Text(
+                    "Free and open source, no account or key. It can be slow or busy at times.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp),
+                ) else {
+                    if (id == "custom") OutlinedTextField(
+                        base, { base = it.trim() }, singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Server address") },
+                        placeholder = { Text("https://my-server/v1") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        keyboardOptions = KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Uri),
+                    )
+                    OutlinedTextField(
+                        key, { key = it.trim() }, singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("API key") },
+                        placeholder = { Text(p.keyHint) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                    )
+                    OutlinedTextField(
+                        model, { model = it.trim() }, singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Model") },
+                        placeholder = { Text(p.defaultModel.ifBlank { "model name" }) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                        supportingText = { Text("Your key stays on this phone, encrypted.") },
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = ok, onClick = {
+                Prefs.aiProvider = id; Prefs.aiModel = model; Prefs.aiBaseUrl = base
+                dev.vis.ark.data.Secrets.put("aiKey", if (id == "pollinations") "" else key)
+                onDone()
+            }) { Text("Save") }
+        },
+        dismissButton = { TextButton(onDone) { Text("Cancel") } },
     )
 }
 

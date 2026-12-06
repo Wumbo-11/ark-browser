@@ -179,7 +179,7 @@ fun SummaryContent(tab: Tab) {
                         Column(Modifier.padding(18.dp)) {
                             Text("Get a smarter summary?", style = MaterialTheme.typography.titleMedium, color = cs.onTertiaryContainer)
                             Text(
-                                "Ark can send this page's text to Pollinations, a free, open-source AI service, to write a real summary. " +
+                                "Ark can send this page's text to " + (if (dev.vis.ark.browser.Ai.isFree) "Pollinations, a free, open-source AI service," else dev.vis.ark.browser.Ai.provider.name) + " to write a real summary. " +
                                     "No account, and never for private tabs. Change it any time in Settings.",
                                 style = MaterialTheme.typography.bodyMedium, color = cs.onTertiaryContainer, modifier = Modifier.padding(top = 6.dp),
                             )
@@ -246,7 +246,7 @@ fun SummaryContent(tab: Tab) {
                 }
                 Text(
                     when {
-                        a != null -> "Written by AI (${a.model} via Pollinations). It can make mistakes, so check the page for anything important."
+                        a != null -> "Written by AI (${a.model}). It can make mistakes, so check the page for anything important."
                         tab.private -> "Private tab: summarized on your device, nothing is sent anywhere."
                         else -> "Key sentences picked on your device. Nothing is sent anywhere."
                     },

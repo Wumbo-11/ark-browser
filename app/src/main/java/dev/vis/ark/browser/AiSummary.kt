@@ -8,13 +8,12 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * AI page summaries through Pollinations (https://pollinations.ai): free, open source, no account or key.
+ * AI page summaries through [Ai] (free Pollinations by default, or the user's own provider).
  * Only used when the user turns it on, and never for private tabs.
  */
 object AiSummary {
     data class Result(val tldr: String, val points: List<String>, val topics: List<String>, val model: String)
 
-    private const val ENDPOINT = "https://text.pollinations.ai/openai"
     private const val MAX_CHARS = 14_000
 
     private val SYSTEM = """
@@ -27,34 +26,10 @@ object AiSummary {
           {"tldr": "one or two sentences with the core point", "points": ["3 to 6 short key points"], "topics": ["2 to 5 short topics"]}
     """.trimIndent()
 
-    suspend fun summarize(title: String, url: String, text: String): Result = withContext(Dispatchers.IO) {
-        val page = text.replace(Regex("\\n{3,}"), "\n\n").trim().take(MAX_CHARS)
-        val body = JSONObject()
-            .put("model", "openai")
-            .put("referrer", "ark-browser")
-            .put("private", true)
-            .put(
-                "messages", JSONArray()
-                    .put(JSONObject().put("role", "system").put("content", SYSTEM))
-                    .put(JSONObject().put("role", "user").put("content", "Title: $title\nURL: $url\n\n$page"))
-            )
-        val conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            doOutput = true
-            connectTimeout = 15_000; readTimeout = 60_000
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", "Ark/${dev.vis.ark.BuildConfig.VERSION_NAME}")
-        }
-        try {
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            if (conn.responseCode == 429) error("The free AI service is busy — try again in a few seconds")
-            if (conn.responseCode != 200) error("AI service error (HTTP ${conn.responseCode})")
-            val json = JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-            val msg = json.getJSONArray("choices").getJSONObject(0).getJSONObject("message")
-            parse(msg.optString("content"), json.optString("model", "AI"))
-        } finally {
-            conn.disconnect()
-        }
+    suspend fun summarize(title: String, url: String, text: String): Result {
+        val page = text.replace(Regex("\n{3,}"), "\n\n").trim().take(MAX_CHARS)
+        val r = Ai.chat(SYSTEM, "Title: $title\nURL: $url\n\n$page")
+        return parse(r.text, Ai.label(r.model))
     }
 
     /** Reads the model's JSON; falls back to treating "-" lines as points if it didn't follow the format. */
