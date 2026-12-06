@@ -320,7 +320,7 @@ fun ArkRoot(activity: MainActivity) {
                     hidden = { hide.value },
                     onBarHeight = { barPx.intValue = it },
                     tab = tab,
-                    tabCount = Browser.tabs.count { it.private == (tab?.private == true) },
+                    tabCount = Browser.visibleTabs(tab?.private == true).size,
                     onTabs = { openSwitcher() },
                     onTabsLong = { tab?.let { Browser.close(it) } },
                     onNew = { openNew(tab?.private == true) },
@@ -330,7 +330,7 @@ fun ArkRoot(activity: MainActivity) {
                         // Several steps can fire before the (async) thumbnail capture finishes, so step from
                         // the tab we're already heading to rather than the one still on screen.
                         val cur = Browser.current
-                        val list = Browser.tabs.filter { it.private == (cur?.private == true) }
+                        val list = Browser.visibleTabs(cur?.private == true)
                         val i = list.indexOfFirst { it.id == (swipeTarget[0] ?: Browser.currentId) }
                         list.getOrNull(i + dir)?.let { target ->
                             swipeTarget[0] = target.id

@@ -61,6 +61,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.offset
 import dev.vis.ark.browser.Browser
 import dev.vis.ark.browser.Tab
+import androidx.compose.foundation.lazy.items as rowItems
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.foundation.combinedClickable
 import kotlinx.coroutines.launch
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
@@ -73,7 +76,11 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val needle = query.trim()
-    val list = Browser.tabs.filter { it.private == privateMode && (!searching || needle.isEmpty() || it.title.contains(needle, true) || it.url.contains(needle, true)) }
+    dev.vis.ark.data.Spaces.load()
+    var editing by remember { mutableStateOf<dev.vis.ark.data.Spaces.Space?>(null) }
+    var creating by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf<Tab?>(null) }
+    val list = Browser.visibleTabs(privateMode).filter { !searching || needle.isEmpty() || it.title.contains(needle, true) || it.url.contains(needle, true) }
 
     Box(
         Modifier
@@ -118,6 +125,8 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                 )
             }
 
+            if (!privateMode) SpacesRow(onCreate = { creating = true }, onEdit = { editing = it })
+
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
                 if (list.isEmpty()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -136,7 +145,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
                     ) {
                         items(list, key = { it.id }) { t ->
-                            TabCard(t, compact = true, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) })
+                            TabCard(t, compact = true, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) }, onSpace = { moving = t })
                         }
                     }
                 } else {
@@ -160,7 +169,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                             },
                             contentAlignment = Alignment.Center,
                         ) {
-                            TabCard(t, compact = false, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) })
+                            TabCard(t, compact = false, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) }, onSpace = { moving = t })
                         }
                     }
                 }
@@ -190,10 +199,121 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
             }
         }
     }
+    if (creating) SpaceDialog(null) { creating = false }
+    editing?.let { sp -> SpaceDialog(sp) { editing = null } }
+    moving?.let { t -> MoveToSpaceDialog(t) { moving = null } }
+}
+
+/** "All" plus each space, and + while there's room for another. Hold a space to edit it. */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun SpacesRow(onCreate: () -> Unit, onEdit: (dev.vis.ark.data.Spaces.Space) -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val spaces = dev.vis.ark.data.Spaces.list
+    androidx.compose.foundation.lazy.LazyRow(
+        horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+    ) {
+        if (spaces.isNotEmpty()) item {
+            val sel = dev.vis.ark.data.Prefs.space == 0
+            Surface(onClick = { dev.vis.ark.data.Prefs.space = 0 }, shape = CircleShape, color = if (sel) cs.inverseSurface else cs.surfaceContainerHigh) {
+                Text("All", color = if (sel) cs.inverseOnSurface else cs.onSurface, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            }
+        }
+        rowItems(spaces, key = { it.id }) { sp ->
+            val sel = dev.vis.ark.data.Prefs.space == sp.id
+            val c = androidx.compose.ui.graphics.Color(sp.color)
+            val on = if (c.luminance() > 0.5f) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White
+            Row(
+                Modifier.clip(CircleShape).background(if (sel) c else c.copy(alpha = 0.22f))
+                    .combinedClickable(onClick = { dev.vis.ark.data.Prefs.space = sp.id }, onLongClick = { onEdit(sp) }, onLongClickLabel = "Edit space")
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (sp.emoji.isNotBlank()) { Text(sp.emoji); Spacer(Modifier.width(6.dp)) }
+                Text(sp.name, color = if (sel) on else cs.onSurface, style = MaterialTheme.typography.labelLarge)
+            }
+        }
+        if (spaces.size < dev.vis.ark.data.Spaces.MAX) item {
+            Surface(onClick = onCreate, shape = CircleShape, color = cs.surfaceContainerHigh) {
+                Row(Modifier.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    MIcon(Sym.Add, null, Modifier.size(18.dp))
+                    if (spaces.isEmpty()) { Spacer(Modifier.width(6.dp)); Text("New space", style = MaterialTheme.typography.labelLarge) }
+                }
+            }
+        }
+    }
+}
+
+private val SPACE_COLORS = listOf(0xFF8E3F63, 0xFF3F6FD8, 0xFF00897B, 0xFF43A047, 0xFFF9A825, 0xFFEF6C00, 0xFFE53935, 0xFF8E24AA).map { it.toInt() }
+
+/** New space ([sp] null) or edit one: a name, an emoji from the phone's own keyboard, a colour. */
+@Composable
+private fun SpaceDialog(sp: dev.vis.ark.data.Spaces.Space?, onDone: () -> Unit) {
+    var name by remember { mutableStateOf(sp?.name ?: "") }
+    var emoji by remember { mutableStateOf(sp?.emoji ?: "") }
+    var color by remember { mutableStateOf(sp?.color ?: SPACE_COLORS[(dev.vis.ark.data.Spaces.list.size + 1) % SPACE_COLORS.size]) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(if (sp == null) "New space" else "Edit space") },
+        text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(name, { name = it.take(24) }, singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Name") }, placeholder = { Text("Work, Shopping, Trip…") }, modifier = Modifier.fillMaxWidth())
+                androidx.compose.material3.OutlinedTextField(
+                    emoji, { v -> emoji = v.trim().let { t -> java.text.BreakIterator.getCharacterInstance().let { b -> b.setText(t); val end = b.next(); if (end > 0) t.substring(0, end) else "" } } },
+                    singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Emoji (optional)") }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                )
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 14.dp)) {
+                    rowItems(SPACE_COLORS) { c ->
+                        Box(
+                            Modifier.size(36.dp).clip(if (c == color) MaterialShapes.Cookie9Sided.toShape() else CircleShape).background(androidx.compose.ui.graphics.Color(c))
+                                .clickable { color = c },
+                            contentAlignment = Alignment.Center,
+                        ) { if (c == color) MIcon(Sym.Check, "Selected", Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color.White) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = name.isNotBlank(), onClick = {
+                if (sp == null) dev.vis.ark.data.Spaces.add(name, color, emoji)?.let { dev.vis.ark.data.Prefs.space = it.id }
+                else dev.vis.ark.data.Spaces.update(sp.copy(name = name.trim(), color = color, emoji = emoji))
+                onDone()
+            }) { Text(if (sp == null) "Create" else "Save") }
+        },
+        dismissButton = {
+            if (sp != null) androidx.compose.material3.TextButton(onClick = { dev.vis.ark.data.Spaces.delete(sp.id); onDone() }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            else androidx.compose.material3.TextButton(onClick = onDone) { Text("Cancel") }
+        },
+    )
 }
 
 @Composable
-private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: () -> Unit) {
+private fun MoveToSpaceDialog(t: Tab, onDone: () -> Unit) {
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Move to space") },
+        text = {
+            Column {
+                (listOf<dev.vis.ark.data.Spaces.Space?>(null) + dev.vis.ark.data.Spaces.list).forEach { sp ->
+                    Row(
+                        Modifier.fillMaxWidth().clip(CircleShape).clickable { t.space = sp?.id ?: 0; Browser.save(); onDone() }.padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(Modifier.size(14.dp).clip(CircleShape).background(sp?.let { androidx.compose.ui.graphics.Color(it.color) } ?: MaterialTheme.colorScheme.outlineVariant))
+                        Spacer(Modifier.width(12.dp))
+                        Text((sp?.emoji?.let { "$it " } ?: "") + (sp?.name ?: "No space"), Modifier.weight(1f))
+                        if ((sp?.id ?: 0) == t.space) MIcon(Sym.Check, "Current")
+                    }
+                }
+            }
+        },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = onDone) { Text("Cancel") } },
+    )
+}
+
+@Composable
+private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: () -> Unit, onSpace: () -> Unit = {}) {
     val cs = MaterialTheme.colorScheme
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -221,6 +341,18 @@ private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: ()
                 t.displayTitle, style = if (compact) MaterialTheme.typography.labelLarge else MaterialTheme.typography.titleLarge,
                 color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
             )
+            // Its space (tap to move it); only once there are spaces, never on private tabs.
+            if (!t.private && dev.vis.ark.data.Spaces.list.isNotEmpty()) {
+                val sp = dev.vis.ark.data.Spaces.byId(t.space)
+                Box(
+                    Modifier.size(if (compact) 32.dp else 40.dp).clip(CircleShape).clickable(onClickLabel = "Move to space", onClick = onSpace),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (sp == null) MIcon(Sym.Workspaces, "No space", Modifier.size(if (compact) 16.dp else 20.dp), tint = cs.onSurfaceVariant)
+                    else if (sp.emoji.isNotBlank()) Text(sp.emoji)
+                    else Box(Modifier.size(12.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(sp.color)))
+                }
+            }
             // A sleeping tab: its page isn't loaded, it comes back when you open it.
             if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(if (compact) 15.dp else 18.dp), tint = cs.onSurfaceVariant)
             if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(48.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }

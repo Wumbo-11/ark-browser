@@ -147,10 +147,11 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
         if (updatePending()) UpdateCard(onOpenPage = { Browser.open(it, inNewTab = true) }, modifier = Modifier.padding(top = 16.dp))
 
         // Pinned sites with expressive shapes
-        if (Prefs.pins.isNotEmpty()) {
+        val pins = Prefs.visiblePins()
+        if (pins.isNotEmpty()) {
             SectionLabel("Pinned")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(14.dp), maxItemsInEachRow = 4, modifier = Modifier.fillMaxWidth()) {
-                Prefs.pins.forEachIndexed { i, pin ->
+                pins.forEachIndexed { i, pin ->
                     val host = android.net.Uri.parse(pin.url).host?.removePrefix("www.") ?: ""
                     Column(
                         Modifier.weight(1f).clip(RoundedCornerShape(20.dp)).combinedClickable(
@@ -164,7 +165,7 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
                         Text(pin.title, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
-                repeat((4 - Prefs.pins.size % 4) % 4) { Spacer(Modifier.weight(1f)) }
+                repeat((4 - pins.size % 4) % 4) { Spacer(Modifier.weight(1f)) }
             }
         }
 

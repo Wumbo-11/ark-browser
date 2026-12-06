@@ -93,7 +93,7 @@ fun SearchSheetContent(
     var completing by remember { mutableStateOf(false) }
     val typed = if (completing) value.text.substring(0, value.selection.min.coerceIn(0, value.text.length)) else value.text
     val q = typed.trim()
-    val pinHosts = remember { Prefs.pins.mapNotNull { runCatching { android.net.Uri.parse(it.url).host?.removePrefix("www.") }.getOrNull() } }
+    val pinHosts = remember { Prefs.visiblePins().mapNotNull { runCatching { android.net.Uri.parse(it.url).host?.removePrefix("www.") }.getOrNull() } }
 
     suspend fun readClip(): String? = runCatching { clipboard.getClipEntry()?.clipData?.getItemAt(0)?.text?.toString() }.getOrNull()
         ?.trim()?.takeIf { it.length < 2000 && Search.isUrlLike(it) }
@@ -185,10 +185,10 @@ fun SearchSheetContent(
             })
         }
         Text("Pinned", style = MaterialTheme.typography.titleMedium, color = cs.onSurfaceVariant, modifier = Modifier.padding(start = 6.dp, top = 26.dp, bottom = 14.dp))
-        if (Prefs.pins.isEmpty()) {
+        if (Prefs.visiblePins().isEmpty()) {
             Text("Pin sites from the menu to see them here.", color = cs.onSurfaceVariant, modifier = Modifier.padding(6.dp))
         } else LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), contentPadding = PaddingValues(end = 8.dp)) {
-            items(Prefs.pins, key = { it.url }) { pin ->
+            items(Prefs.visiblePins(), key = { it.url }) { pin ->
                 val host = android.net.Uri.parse(pin.url).host?.removePrefix("www.") ?: pin.url
                 Surface(
                     shape = RoundedCornerShape(20.dp), color = cs.surfaceContainerHighest,

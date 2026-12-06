@@ -199,6 +199,7 @@ object Browser {
 
     fun newTab(url: String?, private: Boolean = false, select: Boolean = true, parent: Tab? = null): Tab {
         val t = Tab(nextId++, private, url ?: "", parentId = parent?.id)
+        if (!private) t.space = parent?.space ?: dev.vis.ark.data.Spaces.current
         val idx = parent?.let { tabs.indexOf(it) }?.takeIf { it >= 0 }
         if (idx != null) tabs.add(idx + 1, t) else tabs.add(t)
         if (private && url != null) dev.vis.ark.net.Net.keepOffDisk(hostOf(url))
@@ -301,6 +302,12 @@ object Browser {
         return t
     }
 
+    /** The tabs the bottom bar and the switcher work through: one kind (normal or private), in the current space. */
+    fun visibleTabs(private: Boolean): List<Tab> {
+        val sp = if (private) 0 else dev.vis.ark.data.Spaces.current
+        return tabs.filter { it.private == private && (sp == 0 || it.space == sp) }
+    }
+
     fun reopenLast() { closed.firstOrNull()?.let { reopen(it) } }
 
     fun forgetClosed() {
@@ -313,6 +320,7 @@ object Browser {
     fun duplicate(t: Tab): Tab {
         val n = Tab(nextId++, t.private, t.url, initialTitle = t.title)
         n.desktop = t.desktop
+        n.space = t.space
         n.state = (t.state ?: if (!t.private) parseState(SessionStore.readState(t.id)) else null)?.let { GeckoSession.SessionState(it) }
         n.stateDirty = n.state != null
         tabs.add((tabs.indexOf(t) + 1).coerceIn(0, tabs.size), n)
@@ -575,7 +583,7 @@ object Browser {
         val arr = JSONArray()
         for (t in tabs) {
             if (t.private || t.url.isBlank() || t.url == BLANK) continue
-            arr.put(JSONObject().put("id", t.id).put("url", t.url).put("title", t.title).put("desktop", t.desktop).put("used", t.lastUsed).put("icon", t.iconUrl ?: JSONObject.NULL))
+            arr.put(JSONObject().put("id", t.id).put("url", t.url).put("title", t.title).put("desktop", t.desktop).put("used", t.lastUsed).put("icon", t.iconUrl ?: JSONObject.NULL).put("space", t.space))
             // Only a tab whose state changed is written, and only its own file.
             if (t.stateDirty) { t.state?.let { SessionStore.writeState(t.id, it.toString()) }; t.stateDirty = false }
         }
@@ -634,6 +642,7 @@ object Browser {
                 t.desktop = j.optBoolean("desktop")
                 t.lastUsed = j.optLong("used", now)
                 t.iconUrl = j.optString("icon").takeIf { it.startsWith("http") }
+                t.space = j.optInt("space")
                 list += t
                 keep += t.id
                 nextId = maxOf(nextId, t.id + 1)
@@ -721,6 +730,7 @@ object Browser {
                 // Gecko opens this session and loads [uri] into it itself.
                 val nt = Tab(nextId++, t.private, uri, parentId = t.id)
                 nt.openedByPage = true
+                nt.space = t.space
                 val ns = createSession(nt)
                 nt.session = ns
                 val idx = tabs.indexOf(t)

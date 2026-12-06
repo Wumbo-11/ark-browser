@@ -10,7 +10,8 @@ import org.json.JSONObject
 import kotlin.properties.ReadWriteProperty
 import kotlin.reflect.KProperty
 
-data class Pin(val url: String, val title: String)
+/** A pinned site; [space] 0 means it shows in every space. */
+data class Pin(val url: String, val title: String, val space: Int = 0)
 
 /** App settings, backed by SharedPreferences and exposed as Compose state. */
 object Prefs {
@@ -127,6 +128,7 @@ object Prefs {
     var preconnect by Pref("preconnect", true)     // open the connection to a site while its address is still being typed
     var readerSize by Pref("readerSize", 100)      // reading mode text size, in percent
     var geckoPrefsApplied by Pref("geckoPrefsApplied", "") // fingerprint of the engine preferences last written to the profile
+    var space by Pref("space", 0)                  // the space showing in the tab switcher (0: all)
     var restoreTabs by Pref("restoreTabs", true)
     var askedNotifications by Pref("askedNotifications", false)
     var autoUpdate by Pref("autoUpdate", true)
@@ -144,7 +146,7 @@ object Prefs {
         val arr = runCatching { JSONArray(sp.getString("pins", "[]")) }.getOrDefault(JSONArray())
         for (i in 0 until arr.length()) {
             val o = arr.getJSONObject(i)
-            pins += Pin(o.getString("url"), o.optString("title"))
+            pins += Pin(o.getString("url"), o.optString("title"), o.optInt("space"))
         }
         if (!sp.contains("pins")) {
             pins += listOf(
@@ -161,7 +163,7 @@ object Prefs {
 
     private fun savePins() {
         val arr = JSONArray()
-        pins.forEach { arr.put(JSONObject().put("url", it.url).put("title", it.title)) }
+        pins.forEach { arr.put(JSONObject().put("url", it.url).put("title", it.title).put("space", it.space)) }
         sp.edit { putString("pins", arr.toString()) }
         if (::appCtx.isInitialized) dev.vis.ark.widget.PinsWidget.refresh(appCtx)
     }
@@ -169,14 +171,21 @@ object Prefs {
     /** The pins as saved, for the home-screen widget (which may run before the app's UI does). */
     fun pinsSnapshot(ctx: Context): List<Pin> { init(ctx); return pins.toList() }
 
-    fun isPinned(url: String) = pins.any { sameUrl(it.url, url) }
+    /** Pins showing in the current space: its own plus the ones that show everywhere. */
+    fun visiblePins(): List<Pin> { val sp = Spaces.current; return pins.filter { it.space == 0 || it.space == sp } }
+    fun isPinned(url: String) = visiblePins().any { sameUrl(it.url, url) }
     fun togglePin(url: String, title: String): Boolean {
-        val existing = pins.firstOrNull { sameUrl(it.url, url) }
+        val existing = visiblePins().firstOrNull { sameUrl(it.url, url) }
         return if (existing != null) {
             pins.remove(existing); savePins(); false
         } else {
-            pins.add(Pin(url, title.ifBlank { url })); savePins(); true
+            pins.add(Pin(url, title.ifBlank { url }, Spaces.current)); savePins(); true
         }
+    }
+
+    fun movePinsOutOf(space: Int) {
+        for (i in pins.indices) if (pins[i].space == space) pins[i] = pins[i].copy(space = 0)
+        savePins()
     }
 
     fun removePin(pin: Pin) { pins.remove(pin); savePins() }
