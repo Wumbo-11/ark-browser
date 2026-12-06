@@ -37,8 +37,17 @@ object SessionStore {
 
     fun init(ctx: Context) {
         if (ready) return
-        dir = File(ctx.filesDir, "session").apply { mkdirs() }
-        thumbDir = File(ctx.cacheDir, "thumbs").apply { mkdirs() }
+        dir = File(ctx.filesDir, Profiles.sessionDir(Prefs.profile)).apply { mkdirs() }
+        thumbDir = File(ctx.cacheDir, if (Prefs.profile == 0) "thumbs" else "thumbs-p${Prefs.profile}").apply { mkdirs() }
+    }
+
+    /** Switches to another profile's tabs, once everything queued for the current one is written. */
+    fun use(ctx: Context, profile: Int) {
+        flush(3_000)
+        pending.clear()
+        thumbs.evictAll()
+        dir = File(ctx.filesDir, Profiles.sessionDir(profile)).apply { mkdirs() }
+        thumbDir = File(ctx.cacheDir, if (profile == 0) "thumbs" else "thumbs-p$profile").apply { mkdirs() }
     }
 
     private fun file(name: String) = File(dir, name)

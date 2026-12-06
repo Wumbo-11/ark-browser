@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
@@ -112,6 +113,7 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
     var fireproofDialog by remember { mutableStateOf(false) }
     var burnDialog by remember { mutableStateOf(false) }
     var aiDialog by remember { mutableStateOf(false) }
+    var profilesDialog by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     fun apply() = Engine.applySettings()
     LaunchedEffect(Unit) { Engine.refreshExtensions() }
@@ -121,6 +123,24 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
             if (updatePending()) {
                 item { UpdateCard(onOpenPage = { Browser.open(it, inNewTab = true); onBack() }) }
                 item { Spacer(Modifier.height(12.dp)) }
+            }
+            item {
+                dev.vis.ark.data.Profiles.load()
+                val p = dev.vis.ark.data.Profiles.current
+                Surface(onClick = { profilesDialog = true }, shape = RoundedCornerShape(rd(32.dp)), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
+                    Row(Modifier.padding(horizontal = 16.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        ProfileAvatar(p, 44.dp)
+                        Spacer(Modifier.width(14.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(p.name, style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                if (dev.vis.ark.data.Profiles.list.size > 1) "Profile · tap to switch" else "Add profiles to keep work, home and more apart",
+                                style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant,
+                            )
+                        }
+                        MIcon(Sym.KeyboardArrowDown, null, tint = cs.onSurfaceVariant)
+                    }
+                }
             }
             if (activity.isDefaultBrowser) item {
                 Surface(onClick = { activity.openDefaultBrowserSettings() }, shape = RoundedCornerShape(32.dp), color = cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth()) {
@@ -416,6 +436,7 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
     )
 
     if (aiDialog) AiProviderDialog { aiDialog = false }
+    if (profilesDialog) ProfilesDialog(activity, onSwitched = onBack) { profilesDialog = false }
     if (clearDialog) ClearDataDialog { clearDialog = false }
     if (fireOnDialog) FireOnDialog { fireOnDialog = false }
     if (fireproofDialog) FireproofDialog { fireproofDialog = false }
@@ -435,6 +456,96 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
         },
         dismissButton = { TextButton({ burnDialog = false }) { Text("Cancel") } },
     )
+}
+
+@Composable
+internal fun ProfileAvatar(p: dev.vis.ark.data.Profiles.Profile, size: androidx.compose.ui.unit.Dp) {
+    val c = androidx.compose.ui.graphics.Color(p.color)
+    Box(Modifier.size(size).clip(MaterialShapes.Cookie9Sided.toShape()).background(c), contentAlignment = Alignment.Center) {
+        Text(p.name.firstOrNull()?.uppercase() ?: "?", color = if (c.luminance() > 0.5f) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.titleMedium)
+    }
+}
+
+private val PROFILE_COLORS = listOf(0xFF8E3F63, 0xFF3F6FD8, 0xFF00897B, 0xFF43A047, 0xFFEF6C00, 0xFF8E24AA).map { it.toInt() }
+
+/** Switch, add, rename and delete profiles. */
+@Composable
+private fun ProfilesDialog(activity: MainActivity, onSwitched: () -> Unit, onDone: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val P = dev.vis.ark.data.Profiles
+    var editing by remember { mutableStateOf<dev.vis.ark.data.Profiles.Profile?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf<dev.vis.ark.data.Profiles.Profile?>(null) }
+    AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Profiles") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                Text(
+                    "Each profile has its own tabs, history, cookies and sign-ins. Settings, passwords, pins and spaces are shared.",
+                    style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(bottom = 10.dp),
+                )
+                P.list.forEach { p ->
+                    val cur = p.id == Prefs.profile
+                    Row(
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable {
+                            if (!cur) { Browser.switchProfile(p.id); Browser.host?.snack("Switched to ${p.name}"); onDone(); onSwitched() }
+                        }.padding(horizontal = 6.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ProfileAvatar(p, 36.dp)
+                        Spacer(Modifier.width(12.dp))
+                        Text(p.name, Modifier.weight(1f), style = MaterialTheme.typography.titleSmall)
+                        if (cur) MIcon(Sym.Check, "In use", tint = cs.primary)
+                        IconButton({ editing = p }) { MIcon(Sym.Edit, "Edit ${p.name}", tint = cs.onSurfaceVariant) }
+                    }
+                }
+                if (P.list.size < P.MAX) TextButton(onClick = { adding = true }) { MIcon(Sym.Add, null); Spacer(Modifier.width(6.dp)); Text("Add profile") }
+            }
+        },
+        confirmButton = { TextButton(onDone) { Text("Done") } },
+    )
+    if (adding || editing != null) {
+        val p = editing
+        var name by remember { mutableStateOf(p?.name ?: "") }
+        var color by remember { mutableStateOf(p?.color ?: PROFILE_COLORS[P.list.size % PROFILE_COLORS.size]) }
+        AlertDialog(
+            onDismissRequest = { adding = false; editing = null },
+            title = { Text(if (p == null) "New profile" else "Edit profile") },
+            text = {
+                Column {
+                    OutlinedTextField(name, { name = it.take(24) }, singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Name") }, placeholder = { Text("Work, School, Kids…") }, modifier = Modifier.fillMaxWidth())
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 14.dp)) {
+                        PROFILE_COLORS.forEach { c ->
+                            Box(
+                                Modifier.size(34.dp).clip(if (c == color) MaterialShapes.Cookie9Sided.toShape() else CircleShape).background(androidx.compose.ui.graphics.Color(c)).clickable { color = c },
+                                contentAlignment = Alignment.Center,
+                            ) { if (c == color) MIcon(Sym.Check, "Selected", Modifier.size(18.dp), tint = androidx.compose.ui.graphics.Color.White) }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = name.isNotBlank(), onClick = {
+                    if (p == null) P.add(name, color) else P.update(p.copy(name = name.trim(), color = color))
+                    adding = false; editing = null
+                }) { Text(if (p == null) "Create" else "Save") }
+            },
+            dismissButton = {
+                if (p != null && p.id != 0 && p.id != Prefs.profile) TextButton({ deleting = p; editing = null }) { Text("Delete", color = cs.error) }
+                else TextButton({ adding = false; editing = null }) { Text("Cancel") }
+            },
+        )
+    }
+    deleting?.let { p ->
+        AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("Delete ${p.name}?") },
+            text = { Text("Its tabs, history, cookies and sign-ins are erased. This can't be undone.") },
+            confirmButton = { TextButton({ P.delete(activity, p.id); deleting = null }) { Text("Delete", color = cs.error) } },
+            dismissButton = { TextButton({ deleting = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 /** Colour: the wallpaper's (Android 12+), Ark's own, a preset, or any hue. */

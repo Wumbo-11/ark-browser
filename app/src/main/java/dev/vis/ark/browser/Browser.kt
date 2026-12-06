@@ -366,6 +366,25 @@ object Browser {
         }
     }
 
+    /**
+     * Switches browser profile: this profile's tabs are saved and closed, and the other's tabs, history and
+     * sign-ins come in. Private tabs are closed too.
+     */
+    fun switchProfile(id: Int) {
+        if (id == dev.vis.ark.data.Prefs.profile) return
+        saveNow(sync = true)
+        tabs.forEach { Media.tabClosed(it); Listen.tabChanged(it); runCatching { it.session?.close() } }
+        tabs.clear(); closed.clear(); prompts.clear(); loginOffer = null
+        current = null
+        main.removeCallbacks(saver)
+        lastIndex = null
+        dev.vis.ark.data.Prefs.profile = id
+        SessionStore.use(app, id)
+        HistoryStore.use(app, id)
+        restore()
+        viewEpoch++
+    }
+
     /** Fire mode: drop every tab (normal and private) and the saved tab list, with no undo. */
     fun wipeTabs() {
         tabs.forEach { runCatching { it.session?.close() } }
@@ -672,6 +691,7 @@ object Browser {
     private fun createSession(t: Tab): GeckoSession {
         val settings = GeckoSessionSettings.Builder()
             .usePrivateMode(t.private)
+            .contextId(if (t.private) null else dev.vis.ark.data.Profiles.contextId())
             .useTrackingProtection(Prefs.etp != 0)
             .suspendMediaWhenInactive(false)
             .userAgentMode(if (t.desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE)

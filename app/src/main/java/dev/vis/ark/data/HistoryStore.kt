@@ -19,7 +19,11 @@ object HistoryStore {
 
     fun init(ctx: Context) {
         if (::helper.isInitialized) return
-        helper = object : SQLiteOpenHelper(ctx.applicationContext, "history.db", null, 1) {
+        helper = open(ctx, Profiles.historyDb(Prefs.profile))
+    }
+
+    private fun open(ctx: Context, name: String): SQLiteOpenHelper {
+        val h = object : SQLiteOpenHelper(ctx.applicationContext, name, null, 1) {
             override fun onCreate(db: SQLiteDatabase) {
                 db.execSQL("CREATE TABLE history(url TEXT PRIMARY KEY, title TEXT, visits INTEGER, last INTEGER)")
                 db.execSQL("CREATE INDEX idx_last ON history(last)")
@@ -28,7 +32,18 @@ object HistoryStore {
             override fun onUpgrade(db: SQLiteDatabase, o: Int, n: Int) {}
         }
         // Write-ahead logging: recording a visit never blocks the address bar's history lookups (and vice versa).
-        helper.setWriteAheadLoggingEnabled(true)
+        h.setWriteAheadLoggingEnabled(true)
+        return h
+    }
+
+    /** Switches to another profile's history (after any writes still queued for the old one). */
+    fun use(ctx: Context, profile: Int) {
+        runCatching { io.submit { }.get() }
+        val old = helper
+        helper = open(ctx, Profiles.historyDb(profile))
+        runCatching { old.close() }
+        sites = emptyList()
+        bump()
     }
 
     private fun bump() { sitesStale = true; android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ } }

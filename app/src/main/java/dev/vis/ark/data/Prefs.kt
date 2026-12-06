@@ -128,6 +128,7 @@ object Prefs {
     var preconnect by Pref("preconnect", true)     // open the connection to a site while its address is still being typed
     var readerSize by Pref("readerSize", 100)      // reading mode text size, in percent
     var geckoPrefsApplied by Pref("geckoPrefsApplied", "") // fingerprint of the engine preferences last written to the profile
+    var profile by Pref("profile", 0)              // the browser profile in use (see Profiles)
     var space by Pref("space", 0)                  // the space showing in the tab switcher (0: all)
     var restoreTabs by Pref("restoreTabs", true)
     var askedNotifications by Pref("askedNotifications", false)
