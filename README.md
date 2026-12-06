@@ -23,7 +23,7 @@ Built-in ad blocker, Firefox add-ons, AI summaries, spaces, profiles and install
 
 <br>
 
-<img src="docs/screenshots/hero.png" alt="Ark browser for Android: home screen, a web page, the Arc-style menu, settings with OLED black, and the card tab switcher" width="100%" />
+<img src="docs/screenshots/hero.png" alt="Ark browser for Android in OLED black: home screen with weather and pins, a web page, the Arc-style menu, settings with profiles and accent colours, and the card tab switcher" width="100%" />
 
 **Contents:** [At a glance](#at-a-glance) · [Features](#features) · [The layout](#the-layout) · [Everything works](#everything-works) · [AI](#ai-summaries-and-browse-for-me) · [Spaces and profiles](#spaces-and-profiles) · [Web apps](#installable-web-apps) · [Privacy](#privacy) · [FAQ](#faq) · [Build](#build) · [License](#license)
 

@@ -672,10 +672,11 @@ private fun AccentPicker(index: Int, count: Int) {
                 value = hue, valueRange = 0f..359f,
                 onValueChange = { hue = it; Prefs.accent = androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(it, 0.65f, 0.5f)) },
                 modifier = Modifier.weight(1f),
-                colors = androidx.compose.material3.SliderDefaults.colors(
+                // The slider shows its hue only once a custom colour is in use; otherwise it's in the theme's colours.
+                colors = if (custom) androidx.compose.material3.SliderDefaults.colors(
                     thumbColor = androidx.compose.ui.graphics.Color(androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hue, 0.65f, 0.5f))),
                     activeTrackColor = androidx.compose.ui.graphics.Color(androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hue, 0.65f, 0.5f))),
-                ),
+                ) else androidx.compose.material3.SliderDefaults.colors(),
             )
         }
     }
