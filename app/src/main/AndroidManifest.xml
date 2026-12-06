@@ -126,6 +126,16 @@
             android:exported="false"
             android:foregroundServiceType="mediaPlayback" />
 
+        <receiver android:name=".widget.SearchWidget" android:exported="false" android:label="Ark search">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_search_info" />
+        </receiver>
+        <receiver android:name=".widget.PinsWidget" android:exported="false" android:label="Ark pinned sites">
+            <intent-filter><action android:name="android.appwidget.action.APPWIDGET_UPDATE" /></intent-filter>
+            <meta-data android:name="android.appwidget.provider" android:resource="@xml/widget_pins_info" />
+        </receiver>
+        <service android:name=".widget.PinsWidgetService" android:exported="false" android:permission="android.permission.BIND_REMOTEVIEWS" />
+
         <receiver
             android:name=".update.UpdateReceiver"
             android:exported="false" />

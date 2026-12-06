@@ -19,6 +19,7 @@ object Prefs {
     fun init(ctx: Context) {
         if (::sp.isInitialized) return
         sp = ctx.applicationContext.getSharedPreferences("ark", Context.MODE_PRIVATE)
+        appCtx = ctx.applicationContext
         loadPins()
         loadZoom()
         fireproof.addAll(loadSet("fireproof"))
@@ -156,11 +157,17 @@ object Prefs {
         }
     }
 
+    private lateinit var appCtx: Context
+
     private fun savePins() {
         val arr = JSONArray()
         pins.forEach { arr.put(JSONObject().put("url", it.url).put("title", it.title)) }
         sp.edit { putString("pins", arr.toString()) }
+        if (::appCtx.isInitialized) dev.vis.ark.widget.PinsWidget.refresh(appCtx)
     }
+
+    /** The pins as saved, for the home-screen widget (which may run before the app's UI does). */
+    fun pinsSnapshot(ctx: Context): List<Pin> { init(ctx); return pins.toList() }
 
     fun isPinned(url: String) = pins.any { sameUrl(it.url, url) }
     fun togglePin(url: String, title: String): Boolean {

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="widget_bg">#261D20</color>
+    <color name="widget_pill">#3C3235</color>
+    <color name="widget_fg">#EFDFE2</color>
+    <color name="widget_accent">#FFB0CD</color>
+    <color name="widget_tile">#722751</color>
+    <color name="widget_on_tile">#FFD8E6</color>
+</resources>
