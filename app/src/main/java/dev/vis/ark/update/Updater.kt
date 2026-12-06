@@ -154,6 +154,7 @@ object Updater {
             val result = withContext(Dispatchers.IO) {
                 runCatching {
                     val apk = download(rel)
+                    verify(apk)
                     commit(apk)
                 }
             }
@@ -203,6 +204,18 @@ object Updater {
         }
         if (rel.apkSize > 0 && out.length() != rel.apkSize) error("download incomplete")
         return out
+    }
+
+    /** Refuses an APK that isn't signed with Ark's own key (a tampered download, or someone else's build). */
+    private fun verify(apk: File) {
+        val pm = ctx.packageManager
+        val info = if (Build.VERSION.SDK_INT >= 33) pm.getPackageArchiveInfo(apk.path, android.content.pm.PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
+            else @Suppress("DEPRECATION") pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)
+        val signers = info?.signingInfo?.let { if (it.hasMultipleSigners()) it.apkContentsSigners else it.signingCertificateHistory }
+        if (info == null) { apk.delete(); error("the download is damaged") }
+        val want = BuildConfig.UPDATE_CERT_SHA256.lowercase()
+        val ok = signers?.any { s -> java.security.MessageDigest.getInstance("SHA-256").digest(s.toByteArray()).joinToString("") { "%02x".format(it) } == want } == true
+        if (!ok) { apk.delete(); error("the download isn't signed by Ark") }
     }
 
     private fun commit(apk: File) {

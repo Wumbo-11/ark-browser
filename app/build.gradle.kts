@@ -35,6 +35,9 @@ android {
         versionCode = 26
         versionName = "1.7.0"
         buildConfigField("String", "UPDATE_REPO", "\"visiuun/ark-browser\"")
+        // SHA-256 of Ark's release signing certificate. The updater won't install an APK signed with anything else,
+        // even one that came from the right GitHub repository.
+        buildConfigField("String", "UPDATE_CERT_SHA256", "\"43686640ccf63073fb45e642d1d5e2fab7ac8672d00fbb0e5f046c2632f5f890\"")
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // -ParkIdSuffix=.base installs a second copy next to the normal one (side-by-side benchmarking).
         providers.gradleProperty("arkIdSuffix").orNull?.let { applicationIdSuffix = it }
