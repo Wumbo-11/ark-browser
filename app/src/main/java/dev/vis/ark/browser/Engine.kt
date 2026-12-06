@@ -85,11 +85,15 @@ object Engine {
         applyWebPrefs(force = false)
         val ctrl = runtime.webExtensionController
         ctrl.promptDelegate = object : WebExtensionController.PromptDelegate {
-            // Installs are always user initiated from our UI, so accept the permission prompt.
+            // Ark's own bundled add-ons install straight away; anything else first shows what it will be able to do.
             override fun onInstallPromptRequest(
                 extension: WebExtension, permissions: Array<out String>, origins: Array<out String>, dataCollectionPermissions: Array<out String>,
-            ): GeckoResult<WebExtension.PermissionPromptResponse> =
-                GeckoResult.fromValue(WebExtension.PermissionPromptResponse(true, true, false))
+            ): GeckoResult<WebExtension.PermissionPromptResponse> {
+                if (extension.id == UBO_ID || extension.id == DARK_ID) return GeckoResult.fromValue(WebExtension.PermissionPromptResponse(true, true, false))
+                val r = GeckoResult<WebExtension.PermissionPromptResponse>()
+                Browser.push(Req.AddonInstall(extension, permissions.toList(), origins.toList(), r))
+                return r
+            }
 
             override fun onUpdatePrompt(
                 extension: WebExtension, newPermissions: Array<out String>, newOrigins: Array<out String>, newDataCollectionPermissions: Array<out String>,
@@ -336,6 +340,10 @@ object Engine {
         set("network.dns.native_https_query", false)
         set("network.dns.native_https_timeout_android", 2000)
         set("network.trr.strict_native_fallback", false)
+        // HTTP/3 (QUIC) where sites offer it, and TLS early data (0-RTT) on repeat visits: fewer round trips.
+        set("network.http.http3.enable", true)
+        set("network.http.http3.enable_0rtt", true)
+        set("security.tls.enable_0rtt_data", true)
 
         // Passwords: remember sign-ins, suggest strong passwords on sign-up forms. All off when another app
         // (Bitwarden, 1Password, Proton Pass…) is the password manager, so the two never compete for a field.

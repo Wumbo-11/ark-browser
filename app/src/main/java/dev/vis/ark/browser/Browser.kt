@@ -69,6 +69,8 @@ sealed class Req {
     ) : Req()
     class Context(val tab: Tab, val el: ContentDelegate.ContextElement) : Req()
     class Confirm(val title: String, val message: String, val confirm: String, val action: () -> Unit) : Req()
+    /** "Add <add-on>?" with what it will be able to do. */
+    class AddonInstall(val ext: WebExtension, val permissions: List<String>, val origins: List<String>, val r: GeckoResult<WebExtension.PermissionPromptResponse>) : Req()
     /** Fire mode: "Fireproof these sites so they stay signed in?" */
     class Fireproof(val sites: List<String>) : Req()
 
@@ -808,10 +810,8 @@ object Browser {
                 val type = response.headers.entries.firstOrNull { it.key.equals("content-type", true) }?.value ?: ""
                 if (type.contains("x-xpinstall") || response.uri.substringBefore('?').endsWith(".xpi")) {
                     runCatching { response.body?.close() }
-                    push(Req.Confirm("Install extension?", response.uri, "Install") {
-                        host?.snack("Installing extension…")
-                        Engine.install(response.uri) { e -> host?.snack(if (e == null) "Extension installed" else "Install failed: ${e.message}") }
-                    })
+                    // The add-on's own permission dialog (Req.AddonInstall) asks before anything is installed.
+                    Engine.install(response.uri) { e -> if (e == null) host?.snack("Add-on added") }
                     closeIfEmpty(t)
                     return
                 }

@@ -8,6 +8,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.verticalScroll
+import dev.vis.ark.browser.Engine
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -183,6 +186,34 @@ fun PromptHost() {
             confirmButton = { TextButton({ req.action(); done() }) { Text(req.confirm) } },
             dismissButton = { TextButton(done) { Text("Cancel") } },
         )
+
+        is Req.AddonInstall -> {
+            var privateOk by remember { mutableStateOf(false) }
+            val plain = dev.vis.ark.browser.Addons.plain(req.permissions, req.origins)
+            AlertDialog(
+                onDismissRequest = { req.r.complete(org.mozilla.geckoview.WebExtension.PermissionPromptResponse(false, false, false)); done() },
+                icon = { MIcon(Sym.Extension, null) },
+                title = { Text("Add ${req.ext.metaData.name ?: "this add-on"}?") },
+                text = {
+                    Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                        if (plain.isEmpty()) Text("It doesn't ask for any special permissions.")
+                        else {
+                            Text("It will be able to:", style = MaterialTheme.typography.titleSmall)
+                            plain.forEach { Text("• $it", modifier = Modifier.padding(top = 6.dp)) }
+                        }
+                        Row(
+                            Modifier.fillMaxWidth().padding(top = 12.dp).clip(CircleShape)
+                                .toggleable(privateOk, role = androidx.compose.ui.semantics.Role.Checkbox) { privateOk = it }.heightIn(min = 48.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) { Checkbox(privateOk, null); Spacer(Modifier.width(8.dp)); Text("Also run in private tabs") }
+                    }
+                },
+                confirmButton = {
+                    TextButton({ req.r.complete(org.mozilla.geckoview.WebExtension.PermissionPromptResponse(true, privateOk, false)); done(); Engine.refreshExtensions() }) { Text("Add") }
+                },
+                dismissButton = { TextButton({ req.r.complete(org.mozilla.geckoview.WebExtension.PermissionPromptResponse(false, false, false)); done() }) { Text("Cancel") } },
+            )
+        }
 
         is Req.Fireproof -> {
             val names = req.sites.joinToString(" and ")

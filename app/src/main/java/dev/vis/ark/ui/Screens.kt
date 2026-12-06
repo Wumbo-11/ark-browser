@@ -851,77 +851,131 @@ fun DownloadsScreen(activity: MainActivity, onBack: () -> Unit) {
 
 // ======================================================================= Add-ons
 
-private data class Featured(val name: String, val desc: String, val xpi: String)
-
-private val featured = listOf(
-    Featured("uBlock Origin", "Efficient, open-source ad & tracker blocker", "https://addons.mozilla.org/firefox/downloads/latest/ublock-origin/latest.xpi"),
-    Featured("Dark Reader", "Dark mode for every website", "https://addons.mozilla.org/firefox/downloads/latest/darkreader/latest.xpi"),
-    Featured("SponsorBlock", "Skip sponsor segments on YouTube", "https://addons.mozilla.org/firefox/downloads/latest/sponsorblock/latest.xpi"),
-    Featured("Bitwarden", "Open-source password manager", "https://addons.mozilla.org/firefox/downloads/latest/bitwarden-password-manager/latest.xpi"),
-    Featured("Privacy Badger", "Learns to block invisible trackers", "https://addons.mozilla.org/firefox/downloads/latest/privacy-badger17/latest.xpi"),
-)
-
 @Composable
 fun ExtensionsScreen(onBack: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var busy by remember { mutableStateOf<String?>(null) }
+    var query by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<dev.vis.ark.browser.Addons.Found>?>(null) }
+    var searchError by remember { mutableStateOf(false) }
+    var details by remember { mutableStateOf<org.mozilla.geckoview.WebExtension?>(null) }
     LaunchedEffect(Unit) { Engine.refreshExtensions() }
+    LaunchedEffect(query) {
+        kotlinx.coroutines.delay(if (query.isBlank()) 0 else 400)
+        searchError = false
+        found = runCatching { dev.vis.ark.browser.Addons.search(query) }.onFailure { searchError = true }.getOrNull()
+    }
+    fun install(name: String, xpi: String) {
+        busy = name
+        Engine.install(xpi) { err ->
+            busy = null
+            val cancelled = (err as? org.mozilla.geckoview.WebExtension.InstallException)?.code == org.mozilla.geckoview.WebExtension.InstallException.ErrorCodes.ERROR_USER_CANCELED
+            if (err == null) Browser.host?.snack("$name added") else if (!cancelled) Browser.host?.snack("Couldn't add $name: ${err.message}")
+        }
+    }
     FullScreen("Add-ons", onBack) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 40.dp), modifier = Modifier.navigationBarsPadding()) {
-            item {
-                Text(
-                    "Ark runs real Firefox add-ons. Install from the list below, or browse addons.mozilla.org and tap \"Add to Firefox\".",
-                    color = cs.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(horizontal = 8.dp),
-                )
-            }
             if (Engine.extensions.isNotEmpty()) {
                 item { SectionLabel("Installed") }
                 itemsIndexed(Engine.extensions, key = { _, e -> e.id }) { i, e ->
                     val md = e.metaData
-                    Surface(shape = segmentShape(i, Engine.extensions.size), color = cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-                        Row(Modifier.padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(onClick = { details = e }, shape = segmentShape(i, Engine.extensions.size), color = cs.surfaceContainerHighest, modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
+                        Row(Modifier.padding(start = 18.dp, end = 12.dp, top = 12.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             MIcon(Sym.Extension, null, tint = cs.primary)
                             Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(md.name ?: e.id, style = MaterialTheme.typography.titleMedium)
-                                Text("v${md.version}", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
+                                Text("v${md.version}" + if (md.allowedInPrivateBrowsing) " · runs in private tabs" else "", style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
                             }
-                            if (md.optionsPageUrl != null) IconButton(onClick = { Browser.newTab(md.optionsPageUrl); onBack() }) { MIcon(Sym.Settings, "Options") }
                             Switch(checked = md.enabled, onCheckedChange = { on ->
                                 val ctrl = Engine.runtime.webExtensionController
                                 (if (on) ctrl.enable(e, org.mozilla.geckoview.WebExtensionController.EnableSource.USER) else ctrl.disable(e, org.mozilla.geckoview.WebExtensionController.EnableSource.USER))
                                     .accept { Engine.refreshExtensions() }
                             })
-                            IconButton(onClick = { Engine.runtime.webExtensionController.uninstall(e).accept { Engine.refreshExtensions() } }) { MIcon(Sym.Delete, "Remove") }
                         }
                     }
                 }
             }
-            item { SectionLabel("Recommended") }
-            itemsIndexed(featured) { i, f ->
-                val installed = Engine.extensions.any { it.metaData.name.equals(f.name, true) }
-                Surface(shape = segmentShape(i, featured.size), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
-                    Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text(f.name, style = MaterialTheme.typography.titleMedium)
-                            Text(f.desc, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant)
-                        }
-                        Spacer(Modifier.width(10.dp))
-                        FilledTonalButton(enabled = !installed && busy == null, onClick = {
-                            busy = f.name
-                            Engine.install(f.xpi) { err ->
-                                busy = null
-                                Browser.host?.snack(if (err == null) "${f.name} installed" else "Couldn't install ${f.name}: ${err.message}")
+            item { SectionLabel("Get add-ons") }
+            item {
+                OutlinedTextField(
+                    query, { query = it }, placeholder = { Text("Search addons.mozilla.org") }, singleLine = true, shape = CircleShape,
+                    leadingIcon = { MIcon(Sym.Search, null) },
+                    trailingIcon = { if (query.isNotEmpty()) IconButton({ query = "" }) { MIcon(Sym.Close, "Clear") } },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                )
+            }
+            val list = found
+            when {
+                searchError -> item { Text("Couldn't reach addons.mozilla.org. Check your connection.", color = cs.onSurfaceVariant, modifier = Modifier.padding(12.dp)) }
+                list == null -> item { Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { androidx.compose.material3.LoadingIndicator() } }
+                list.isEmpty() -> item { Text("Nothing found.", color = cs.onSurfaceVariant, modifier = Modifier.padding(12.dp)) }
+                else -> itemsIndexed(list, key = { _, f -> "f" + f.guid }) { i, f ->
+                    val installed = Engine.extensions.any { it.id == f.guid }
+                    Surface(shape = segmentShape(i, list.size), color = cs.surfaceContainerLow, modifier = Modifier.fillMaxWidth().padding(bottom = 2.dp)) {
+                        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (f.icon != null) NetImage(f.icon, Modifier.size(40.dp).clip(RoundedCornerShape(10.dp)))
+                            else MIcon(Sym.Extension, null, tint = cs.primary)
+                            Spacer(Modifier.width(14.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(f.name, style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(f.summary, style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    (if (f.rating > 0) "★ %.1f · ".format(f.rating) else "") + "%,d users".format(f.users),
+                                    style = MaterialTheme.typography.labelSmall, color = cs.onSurfaceVariant,
+                                )
                             }
-                        }) { Text(if (installed) "Added" else if (busy == f.name) "…" else "Add") }
+                            Spacer(Modifier.width(10.dp))
+                            FilledTonalButton(enabled = !installed && busy == null, onClick = { install(f.name, f.xpi) }) {
+                                Text(if (installed) "Added" else if (busy == f.name) "…" else "Add")
+                            }
+                        }
                     }
                 }
             }
             item {
-                FilledTonalButton(onClick = { Browser.newTab("https://addons.mozilla.org/android/"); onBack() }, modifier = Modifier.padding(top = 16.dp)) {
-                    Text("Browse all add-ons")
+                TextButton(onClick = { Browser.newTab("https://addons.mozilla.org/android/"); onBack() }, modifier = Modifier.padding(top = 8.dp)) {
+                    Text("Open addons.mozilla.org")
                 }
             }
         }
+    }
+
+    details?.let { e ->
+        val md = e.metaData
+        val ctrl = Engine.runtime.webExtensionController
+        AlertDialog(
+            onDismissRequest = { details = null },
+            icon = { MIcon(Sym.Extension, null) },
+            title = { Text(md.name ?: e.id) },
+            text = {
+                Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                    md.description?.takeIf { it.isNotBlank() }?.let { Text(it, style = MaterialTheme.typography.bodyMedium) }
+                    Text("Version ${md.version}" + (md.creatorName?.let { " · by $it" } ?: ""), style = MaterialTheme.typography.bodySmall, color = cs.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                    val plain = dev.vis.ark.browser.Addons.plain(md.requiredPermissions.toList(), md.requiredOrigins.toList())
+                    if (plain.isNotEmpty()) {
+                        Text("It can:", style = MaterialTheme.typography.titleSmall, modifier = Modifier.padding(top = 12.dp))
+                        plain.forEach { Text("• $it", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 4.dp)) }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(top = 12.dp).clip(CircleShape).toggleable(md.allowedInPrivateBrowsing, role = androidx.compose.ui.semantics.Role.Switch) { on ->
+                            ctrl.setAllowedInPrivateBrowsing(e, on).accept { Engine.refreshExtensions(); details = null }
+                        }.heightIn(min = 48.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) { Text("Run in private tabs", Modifier.weight(1f)); Switch(md.allowedInPrivateBrowsing, null) }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
+                        if (md.optionsPageUrl != null) FilledTonalButton({ Browser.newTab(md.optionsPageUrl); details = null; onBack() }) { Text("Settings") }
+                        FilledTonalButton({
+                            ctrl.update(e).accept({ u -> Engine.refreshExtensions(); Browser.host?.snack(if (u == null) "${md.name} is up to date" else "${md.name} updated") }, { Browser.host?.snack("Couldn't check for updates") })
+                            details = null
+                        }) { Text("Update") }
+                    }
+                }
+            },
+            confirmButton = { TextButton({ details = null }) { Text("Done") } },
+            dismissButton = {
+                TextButton({ ctrl.uninstall(e).accept { Engine.refreshExtensions() }; details = null }) { Text("Remove", color = cs.error) }
+            },
+        )
     }
 }
