@@ -64,4 +64,21 @@ object Sym {
     const val Bedtime = "\uF159" // bedtime
     const val Schedule = "\uE8B5" // schedule
     const val ZoomOutMap = "\uE56B" // zoom_out_map
+    const val Headphones = "\uF01F" // headphones
+    const val SkipPrevious = "\uE045" // skip_previous
+    const val SkipNext = "\uE044" // skip_next
+    const val Pause = "\uE034" // pause
+    const val PlayArrow = "\uE037" // play_arrow
+    const val Workspaces = "\uEA0F" // workspaces
+    const val Person = "\uF0D3" // person
+    const val Sync = "\uE627" // sync
+    const val Backup = "\uE864" // backup
+    const val InstallMobile = "\uF2CD" // install_mobile
+    const val Apps = "\uE5C3" // apps
+    const val Palette = "\uE40A" // palette
+    const val Edit = "\uF097" // edit
+    const val Upload = "\uF09B" // upload
+    const val MoreVert = "\uE5D4" // more_vert
+    const val Widgets = "\uE1BD" // widgets
+    const val AccountCircle = "\uF20B" // account_circle
 }

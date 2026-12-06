@@ -225,7 +225,7 @@ private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: ()
             if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(if (compact) 15.dp else 18.dp), tint = cs.onSurfaceVariant)
             if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(48.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
         }
-        val shape = RoundedCornerShape(if (compact) 24.dp else 40.dp)
+        val shape = RoundedCornerShape(rd(if (compact) 24.dp else 40.dp))
         Surface(
             onClick = onOpen, shape = shape, color = cs.surfaceContainerHigh,
             border = if (t.id == Browser.currentId) androidx.compose.foundation.BorderStroke(3.dp, cs.primary) else null,

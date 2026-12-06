@@ -55,6 +55,7 @@ object Engine {
 
     fun init(ctx: Context) {
         if (isReady) return
+        appCtx = ctx.applicationContext
         val doh = dohUri()
         val builder = GeckoRuntimeSettings.Builder()
             .javaScriptEnabled(Prefs.javascript)
@@ -190,6 +191,57 @@ object Engine {
                     Log.w(TAG, "bundled uBO install failed, trying AMO", e)
                     ctrl.install(UBO_AMO).accept({ done(it) }, { e2 -> adBlockInstalling.value = false; Log.e(TAG, "uBO install failed", e2) })
                 })
+            }
+        }
+    }
+
+    // ---------------------------------------------------------------- darkening sites (bundled Dark Reader)
+
+    const val DARK_ID = "addon@darkreader.org"
+    val darkReader: WebExtension? get() = extensions.firstOrNull { it.id == DARK_ID }
+    private var darkInstalling = false
+    private lateinit var appCtx: Context
+
+    /** Whether pages are being shown dark right now (Websites: Dark, or Auto while Ark / the phone is dark). */
+    fun webIsDark(): Boolean = when (Prefs.webTheme) {
+        1 -> false
+        2 -> true
+        else -> when (Prefs.themeMode) {
+            1 -> false; 2 -> true
+            else -> ::appCtx.isInitialized && (appCtx.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES
+        }
+    }
+
+    /**
+     * Settings › Appearance › "Darken every site": Dark Reader (bundled, signed by Mozilla) runs while pages are
+     * shown dark and is switched off while they're light. Installed the first time it's needed.
+     */
+    fun applyDarkReader() {
+        if (!isReady) return
+        val want = Prefs.darkenSites && webIsDark()
+        val ctrl = runtime.webExtensionController
+        ctrl.list().accept { list ->
+            val ext = list?.firstOrNull { it.id == DARK_ID }
+            when {
+                ext == null && want && !darkInstalling -> {
+                    darkInstalling = true
+                    installBundled("darkreader.xpi") { e -> darkInstalling = false; if (e != null) { ctrl.setAllowedInPrivateBrowsing(e, true); refreshExtensions() } }
+                }
+                ext != null && ext.metaData.enabled != want ->
+                    (if (want) ctrl.enable(ext, WebExtensionController.EnableSource.USER) else ctrl.disable(ext, WebExtensionController.EnableSource.USER)).accept({ refreshExtensions() }, { })
+            }
+        }
+    }
+
+    /** Installs a Mozilla-signed add-on shipped in the APK's assets (works offline). */
+    private fun installBundled(asset: String, done: (WebExtension?) -> Unit) {
+        val main = android.os.Handler(android.os.Looper.getMainLooper())
+        kotlin.concurrent.thread {
+            val f = java.io.File(appCtx.filesDir, asset)
+            runCatching { appCtx.assets.open(asset).use { i -> f.outputStream().use { i.copyTo(it) } } }
+            main.post {
+                runtime.webExtensionController.install("file://" + f.absolutePath, WebExtensionController.INSTALLATION_METHOD_FROM_FILE)
+                    .accept({ done(it) }, { e -> Log.w(TAG, "bundled $asset install failed", e); done(null) })
             }
         }
     }
@@ -379,6 +431,7 @@ object Engine {
         val s = runtime.settings
         s.setJavaScriptEnabled(Prefs.javascript)
         s.setPreferredColorScheme(colorScheme())
+        applyDarkReader()
         s.setForceUserScalableEnabled(Prefs.forceZoom)
         s.setRemoteDebuggingEnabled(Prefs.remoteDebugging)
         s.setFontSizeFactor(Prefs.fontScale)

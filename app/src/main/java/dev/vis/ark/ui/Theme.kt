@@ -13,8 +13,11 @@ import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.vis.ark.data.Prefs
 
@@ -76,15 +79,61 @@ fun ArkTheme(content: @Composable () -> Unit) {
     val dark = isAppDark()
     val ctx = LocalContext.current
     var scheme = when {
+        Prefs.accent != 0 -> seedScheme(Color(Prefs.accent), dark)
         Prefs.dynamicColor && Build.VERSION.SDK_INT >= 31 -> if (dark) dynamicDarkColorScheme(ctx) else dynamicLightColorScheme(ctx)
         dark -> ArkDark
         else -> ArkLight
     }
     if (dark && Prefs.oled) scheme = scheme.oled()
+    val r = Prefs.roundness
     MaterialExpressiveTheme(
         colorScheme = scheme,
+        shapes = androidx.compose.material3.Shapes(
+            extraSmall = androidx.compose.foundation.shape.RoundedCornerShape(4.dp * r),
+            small = androidx.compose.foundation.shape.RoundedCornerShape(8.dp * r),
+            medium = androidx.compose.foundation.shape.RoundedCornerShape(12.dp * r),
+            large = androidx.compose.foundation.shape.RoundedCornerShape(16.dp * r),
+            extraLarge = androidx.compose.foundation.shape.RoundedCornerShape(28.dp * r),
+        ),
         motionScheme = MotionScheme.expressive(),
         typography = ArkType,
         content = content,
+    )
+}
+
+/** A corner radius scaled by Settings › Appearance › Corners. */
+fun rd(v: Dp): Dp = v * Prefs.roundness
+
+/** Accent presets for Settings › Appearance › Colour (ARGB). */
+val ACCENTS = listOf(0xFF3F6FD8.toInt(), 0xFF00897B.toInt(), 0xFF43A047.toInt(), 0xFFF9A825.toInt(), 0xFFEF6C00.toInt(), 0xFFE53935.toInt(), 0xFF8E24AA.toInt())
+
+/**
+ * A full Material colour scheme from one colour: the accent at Material's usual tones, quieter versions of it
+ * for secondary colours, a neighbouring hue for tertiary, and surfaces faintly tinted with it.
+ */
+fun seedScheme(seed: Color, dark: Boolean): ColorScheme {
+    val hsl = FloatArray(3)
+    androidx.core.graphics.ColorUtils.colorToHSL(seed.toArgb(), hsl)
+    val h = hsl[0]; val s = hsl[1].coerceIn(0.35f, 0.85f)
+    fun c(hue: Float, sat: Float, l: Float) = Color(androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf((hue + 360f) % 360f, sat.coerceIn(0f, 1f), l.coerceIn(0f, 1f))))
+    val t = h + 50f
+    return if (!dark) lightColorScheme(
+        primary = c(h, s, 0.40f), onPrimary = Color.White, primaryContainer = c(h, s, 0.90f), onPrimaryContainer = c(h, s, 0.14f),
+        secondary = c(h, s * 0.35f, 0.42f), onSecondary = Color.White, secondaryContainer = c(h, s * 0.45f, 0.90f), onSecondaryContainer = c(h, s * 0.4f, 0.14f),
+        tertiary = c(t, s * 0.6f, 0.40f), onTertiary = Color.White, tertiaryContainer = c(t, s * 0.6f, 0.90f), onTertiaryContainer = c(t, s * 0.6f, 0.14f),
+        background = c(h, 0.3f, 0.985f), onBackground = c(h, 0.08f, 0.11f), surface = c(h, 0.3f, 0.985f), onSurface = c(h, 0.08f, 0.11f),
+        surfaceVariant = c(h, 0.15f, 0.90f), onSurfaceVariant = c(h, 0.08f, 0.30f), outline = c(h, 0.06f, 0.50f), outlineVariant = c(h, 0.10f, 0.80f),
+        surfaceContainerLowest = Color.White, surfaceContainerLow = c(h, 0.30f, 0.965f), surfaceContainer = c(h, 0.25f, 0.945f),
+        surfaceContainerHigh = c(h, 0.22f, 0.925f), surfaceContainerHighest = c(h, 0.20f, 0.905f),
+        inversePrimary = c(h, s, 0.80f),
+    ) else darkColorScheme(
+        primary = c(h, s, 0.80f), onPrimary = c(h, s, 0.20f), primaryContainer = c(h, s * 0.8f, 0.30f), onPrimaryContainer = c(h, s, 0.90f),
+        secondary = c(h, s * 0.35f, 0.78f), onSecondary = c(h, s * 0.35f, 0.20f), secondaryContainer = c(h, s * 0.3f, 0.30f), onSecondaryContainer = c(h, s * 0.4f, 0.90f),
+        tertiary = c(t, s * 0.6f, 0.78f), onTertiary = c(t, s * 0.6f, 0.20f), tertiaryContainer = c(t, s * 0.5f, 0.30f), onTertiaryContainer = c(t, s * 0.6f, 0.90f),
+        background = c(h, 0.12f, 0.07f), onBackground = c(h, 0.10f, 0.90f), surface = c(h, 0.12f, 0.07f), onSurface = c(h, 0.10f, 0.90f),
+        surfaceVariant = c(h, 0.10f, 0.28f), onSurfaceVariant = c(h, 0.10f, 0.80f), outline = c(h, 0.06f, 0.58f), outlineVariant = c(h, 0.08f, 0.28f),
+        surfaceContainerLowest = c(h, 0.12f, 0.05f), surfaceContainerLow = c(h, 0.12f, 0.10f), surfaceContainer = c(h, 0.12f, 0.12f),
+        surfaceContainerHigh = c(h, 0.10f, 0.16f), surfaceContainerHighest = c(h, 0.09f, 0.20f),
+        inversePrimary = c(h, s, 0.40f),
     )
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.selection.selectable
@@ -153,19 +154,27 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
 
             item { SectionLabel("Appearance") }
             item {
-                ChoiceGroup("Theme", listOf("System", "Light", "Dark"), Prefs.themeMode, index = 0, count = 5) {
+                ChoiceGroup("Theme", listOf("System", "Light", "Dark"), Prefs.themeMode, index = 0, count = 6) {
                     Prefs.themeMode = it; apply()
                 }
             }
-            item { ToggleRow("OLED black", Prefs.oled, 1, 5, "Pure black in dark mode — saves battery on OLED screens") { Prefs.oled = it; apply() } }
+            item { ToggleRow("OLED black", Prefs.oled, 1, 6, "Pure black in dark mode — saves battery on OLED screens") { Prefs.oled = it; apply() } }
+            item { AccentPicker(2, 6) }
+            item { ChoiceGroup("Websites", listOf("Auto", "Light", "Dark"), Prefs.webTheme, index = 3, count = 6) { Prefs.webTheme = it; apply() } }
             item {
-                ToggleRow("Dynamic color", Prefs.dynamicColor, 2, 5, "Match your wallpaper (Material You)", enabled = Build.VERSION.SDK_INT >= 31) { Prefs.dynamicColor = it }
+                ToggleRow("Darken every site", Prefs.darkenSites, 4, 6, "Sites without a dark mode turn dark too while websites are dark. Uses Dark Reader, built in.") {
+                    Prefs.darkenSites = it; Engine.applyDarkReader()
+                }
             }
-            item { ChoiceGroup("Websites", listOf("Auto", "Light", "Dark"), Prefs.webTheme, index = 3, count = 5) { Prefs.webTheme = it; apply() } }
-            item { ToggleRow("Hide bar while scrolling", Prefs.autoHideBar, 4, 5, "Slides away as you scroll down a page, back when you scroll up") { Prefs.autoHideBar = it } }
+            item { ToggleRow("Hide bar while scrolling", Prefs.autoHideBar, 5, 6, "Slides away as you scroll down a page, back when you scroll up") { Prefs.autoHideBar = it } }
             item {
-                SettingBlock("Text size · ${(Prefs.fontScale * 100).toInt()}%", 0, 1) {
+                SettingBlock("Text size · ${(Prefs.fontScale * 100).toInt()}%", 0, 2) {
                     Slider(value = Prefs.fontScale, onValueChange = { Prefs.fontScale = (Math.round(it * 20) / 20f) }, onValueChangeFinished = { apply() }, valueRange = 0.7f..1.8f)
+                }
+            }
+            item {
+                SettingBlock("Corners · ${(Prefs.roundness * 100).toInt()}%", 1, 2) {
+                    Slider(value = Prefs.roundness, onValueChange = { Prefs.roundness = (Math.round(it * 10) / 10f) }, valueRange = 0.4f..1.6f)
                 }
             }
 
@@ -426,6 +435,49 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
         },
         dismissButton = { TextButton({ burnDialog = false }) { Text("Cancel") } },
     )
+}
+
+/** Colour: the wallpaper's (Android 12+), Ark's own, a preset, or any hue. */
+@Composable
+private fun AccentPicker(index: Int, count: Int) {
+    val cs = MaterialTheme.colorScheme
+    val wallpaper = Build.VERSION.SDK_INT >= 31
+    val custom = Prefs.accent != 0 && Prefs.accent !in ACCENTS
+    SettingBlock("Colour", index, count) {
+        androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+            if (wallpaper) item { Swatch(cs.primary.takeIf { Prefs.dynamicColor && Prefs.accent == 0 } ?: androidx.compose.ui.graphics.Color(0xFF6D8BA8), "Wallpaper", Prefs.dynamicColor && Prefs.accent == 0, label = "W") { Prefs.accent = 0; Prefs.dynamicColor = true } }
+            item { Swatch(androidx.compose.ui.graphics.Color(0xFF8E3F63), "Ark pink", Prefs.accent == 0 && (!Prefs.dynamicColor || !wallpaper)) { Prefs.accent = 0; Prefs.dynamicColor = false } }
+            items(ACCENTS) { c -> Swatch(androidx.compose.ui.graphics.Color(c), "Colour", Prefs.accent == c) { Prefs.accent = c } }
+        }
+        var hue by remember { mutableStateOf(if (custom) FloatArray(3).also { androidx.core.graphics.ColorUtils.colorToHSL(Prefs.accent, it) }[0] else 200f) }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
+            Text("Any colour", style = MaterialTheme.typography.bodyMedium, color = cs.onSurfaceVariant)
+            Spacer(Modifier.width(12.dp))
+            Slider(
+                value = hue, valueRange = 0f..359f,
+                onValueChange = { hue = it; Prefs.accent = androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(it, 0.65f, 0.5f)) },
+                modifier = Modifier.weight(1f),
+                colors = androidx.compose.material3.SliderDefaults.colors(
+                    thumbColor = androidx.compose.ui.graphics.Color(androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hue, 0.65f, 0.5f))),
+                    activeTrackColor = androidx.compose.ui.graphics.Color(androidx.core.graphics.ColorUtils.HSLToColor(floatArrayOf(hue, 0.65f, 0.5f))),
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun Swatch(color: androidx.compose.ui.graphics.Color, name: String, selected: Boolean, label: String? = null, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    Box(
+        Modifier.size(44.dp).clip(if (selected) MaterialShapes.Cookie9Sided.toShape() else CircleShape).background(color)
+            .selectable(selected, role = androidx.compose.ui.semantics.Role.RadioButton, onClick = onClick)
+            .semantics { contentDescription = name },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (selected) MIcon(Sym.Check, null, Modifier.size(20.dp), tint = androidx.compose.ui.graphics.Color.White)
+        else if (label != null) Text(label, color = androidx.compose.ui.graphics.Color.White, style = MaterialTheme.typography.labelLarge)
+    }
 }
 
 /** Pick the AI behind Summarize and Browse for me: free by default, or your own key. */

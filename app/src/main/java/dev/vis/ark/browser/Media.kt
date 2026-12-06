@@ -263,6 +263,21 @@ class MediaService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         Media.init(this)
+        // Reading mode › Listen shares this service for its lock-screen controls.
+        val a = intent?.action
+        if (a == "listen" || a?.startsWith("l_") == true) {
+            if (!Listen.active) { stopSelf(); return START_NOT_STICKY }
+            runCatching {
+                if (Build.VERSION.SDK_INT >= 29) startForeground(Listen.NOTIFICATION_ID, Listen.notification(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+                else startForeground(Listen.NOTIFICATION_ID, Listen.notification())
+            }
+            if (!Listen.handle(a)) {
+                stopForeground(STOP_FOREGROUND_DETACH)
+                if (!Listen.active) { stopSelf(); runCatching { getSystemService(NotificationManager::class.java).cancel(Listen.NOTIFICATION_ID) } }
+                else runCatching { getSystemService(NotificationManager::class.java).notify(Listen.NOTIFICATION_ID, Listen.notification()) }
+            }
+            return START_NOT_STICKY
+        }
         val n = Media.notification()
         runCatching {
             if (Build.VERSION.SDK_INT >= 29) startForeground(Media.NOTIFICATION_ID, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)

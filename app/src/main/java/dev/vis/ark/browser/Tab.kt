@@ -114,6 +114,7 @@ class Tab(
             "login" -> Fire.loginSeen(this, runCatching { Uri.parse(o.optString("url")).host }.getOrNull() ?: host)
             "reader" -> {
                 reader = o.optBoolean("on")
+                if (!reader) Listen.tabChanged(this)
                 if (o.optBoolean("failed")) Browser.host?.snack("There's no article on this page to read")
             }
             "readerSize" -> Prefs.readerSize = o.optInt("size", 100).coerceIn(70, 180)

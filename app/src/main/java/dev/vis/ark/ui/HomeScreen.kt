@@ -182,7 +182,7 @@ fun HomeScreen(activity: MainActivity, onSearch: () -> Unit) {
 }
 
 @Composable
-private fun Card(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(32.dp), content: @Composable () -> Unit) {
+private fun Card(modifier: Modifier = Modifier, shape: Shape = RoundedCornerShape(rd(32.dp)), content: @Composable () -> Unit) {
     Surface(shape = shape, color = MaterialTheme.colorScheme.surfaceContainerLow, modifier = modifier.fillMaxWidth()) { content() }
 }
 

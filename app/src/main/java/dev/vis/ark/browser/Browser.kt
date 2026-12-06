@@ -325,7 +325,7 @@ object Browser {
         val wasCurrent = t === current
         tabs.removeAt(idx)
         val title = t.title; val priv = t.private
-        Media.tabClosed(t)
+        Media.tabClosed(t); Listen.tabChanged(t)
         val entry = archive(t)
         t.session?.close(); t.session = null; t.port = null
         if (wasCurrent) {
@@ -757,6 +757,7 @@ object Browser {
                 dev.vis.ark.Perf.mark("pageStart $url")
                 t.loading = true; t.progress = 8; t.blockedCount = 0; t.blockedHosts.clear(); t.offerTranslate = false
                 t.translation = null; t.reader = false; t.picking = false
+                Listen.tabChanged(t)
                 if (t.id == currentId) { showBar(); scrollTab = -1L }
             }
 

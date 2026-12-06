@@ -307,6 +307,8 @@ fun ArkRoot(activity: MainActivity) {
                     else HomeScreen(activity, onSearch = { sheet = Sheet.Search() })
                 }
                 if (finding && tab != null) FindBar(tab, onClose = { finding = false }, modifier = Modifier.align(Alignment.BottomCenter))
+                // Reading mode: read the article aloud.
+                if (tab != null && tab.reader && !finding && sheet == null) ListenPill(activity, tab, Modifier.align(Alignment.BottomCenter).padding(bottom = 16.dp))
                 // Saved logins for the focused sign-in field (Ark's password manager), above the keyboard.
                 val offer = Browser.loginOffer
                 if (offer != null && offer.tabId == tab?.id && !finding && !switcher && screen == Screen.None && sheet == null) {
@@ -405,4 +407,28 @@ fun ArkRoot(activity: MainActivity) {
         }
     }
 }
+}
+
+@Composable
+private fun ListenPill(activity: MainActivity, t: dev.vis.ark.browser.Tab, modifier: Modifier) {
+    val cs = MaterialTheme.colorScheme
+    val L = dev.vis.ark.browser.Listen
+    val mine = L.tab === t
+    androidx.compose.material3.Surface(shape = CircleShape, color = cs.primaryContainer, shadowElevation = 6.dp, modifier = modifier) {
+        androidx.compose.foundation.layout.Row(Modifier.padding(horizontal = 6.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (!mine) {
+                androidx.compose.material3.TextButton(onClick = { L.start(activity, t) }) {
+                    MIcon(Sym.Headphones, null, tint = cs.onPrimaryContainer)
+                    androidx.compose.foundation.layout.Spacer(Modifier.size(8.dp))
+                    androidx.compose.material3.Text("Listen", color = cs.onPrimaryContainer)
+                }
+            } else {
+                androidx.compose.material3.IconButton(onClick = { L.previous() }) { MIcon(Sym.SkipPrevious, "Previous sentence", tint = cs.onPrimaryContainer) }
+                androidx.compose.material3.IconButton(onClick = { L.toggle() }) { MIcon(if (L.playing) Sym.Pause else Sym.PlayArrow, if (L.playing) "Pause" else "Play", tint = cs.onPrimaryContainer) }
+                androidx.compose.material3.IconButton(onClick = { L.next() }) { MIcon(Sym.SkipNext, "Next sentence", tint = cs.onPrimaryContainer) }
+                androidx.compose.material3.Text("${L.index + 1}/${L.count}", style = MaterialTheme.typography.labelMedium, color = cs.onPrimaryContainer)
+                androidx.compose.material3.IconButton(onClick = { L.stop() }) { MIcon(Sym.Close, "Stop", tint = cs.onPrimaryContainer) }
+            }
+        }
+    }
 }

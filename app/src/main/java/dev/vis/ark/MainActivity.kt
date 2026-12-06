@@ -158,6 +158,7 @@ class MainActivity : ComponentActivity(), Host {
         Browser.host = this
         Browser.init(this)
         Engine.ensureAdBlocker(this)
+        if (Prefs.darkenSites) window.decorView.postDelayed({ Engine.applyDarkReader() }, 1_500)
         if (Prefs.appLock) locked = true
         applyRecentsPrivacy()
         // Fire mode: a fresh start (not a re-creation of a running Ark) erases everything that isn't fireproofed.
@@ -316,7 +317,7 @@ class MainActivity : ComponentActivity(), Host {
 
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
-        if (Engine.isReady) Engine.runtime.configurationChanged(newConfig)
+        if (Engine.isReady) { Engine.runtime.configurationChanged(newConfig); Engine.applyDarkReader() }
     }
 
     override fun onUserLeaveHint() {

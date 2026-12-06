@@ -60,6 +60,9 @@ object Prefs {
     var oled by Pref("oled", false)
     var dynamicColor by Pref("dynamicColor", true)
     var webTheme by Pref("webTheme", 0)            // 0 follow app, 1 light, 2 dark
+    var darkenSites by Pref("darkenSites", false)  // Dark Reader on sites without a dark mode, while websites are shown dark
+    var accent by Pref("accent", 0)                // 0: Ark's own colours (or the wallpaper's with dynamicColor); else an ARGB seed
+    var roundness by Pref("roundness", 1f)         // corner roundness, 0.4..1.6
 
     // Search
     var searchEngine by Pref("searchEngine", "duckduckgo")
