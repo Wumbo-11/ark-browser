@@ -135,6 +135,31 @@ object Prefs {
     var autoUpdate by Pref("autoUpdate", true)
     var updateLastCheck by Pref("updateLastCheck", "0")
 
+    /** Every setting with its type, for the encrypted backup. Secrets and bookkeeping stay on this phone. */
+    fun exportAll(): JSONObject {
+        val o = JSONObject()
+        val skip = setOf("geckoPrefsApplied", "updateLastCheck", "adBlockChecked", "downloadsActive", "downloads", "askedNotifications", "tabs")
+        sp.all.forEach { (k, v) ->
+            if (k in skip || k.startsWith("secret.")) return@forEach
+            val t = when (v) { is Boolean -> "b"; is Int -> "i"; is Long -> "l"; is Float -> "f"; is String -> "s"; else -> return@forEach }
+            o.put(k, JSONObject().put("t", t).put("v", v))
+        }
+        return o
+    }
+
+    /** Writes settings from a backup (Ark restarts afterwards, so every screen reads them fresh). */
+    fun importAll(o: JSONObject) {
+        sp.edit(commit = true) {
+            o.keys().forEach { k ->
+                val e = o.optJSONObject(k) ?: return@forEach
+                when (e.optString("t")) {
+                    "b" -> putBoolean(k, e.optBoolean("v")); "i" -> putInt(k, e.optInt("v")); "l" -> putLong(k, e.optLong("v"))
+                    "f" -> putFloat(k, e.optDouble("v").toFloat()); "s" -> putString(k, e.optString("v"))
+                }
+            }
+        }
+    }
+
     // Raw storage helpers
     fun getString(key: String): String? = sp.getString(key, null)
     fun putString(key: String, value: String?) = sp.edit { putString(key, value) }

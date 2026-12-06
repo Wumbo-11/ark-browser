@@ -113,6 +113,43 @@ class MainActivity : ComponentActivity(), Host {
         runCatching { exportLauncher.launch("Ark passwords.csv") }.onFailure { ownSheetOpen = false; exportText = null }
     }
 
+    // Encrypted backup: Android's "save as" and "open" pickers.
+    private var backupBytes: ByteArray? = null
+    private val backupSaveLauncher = registerForActivityResult(ActivityResultContracts.CreateDocument("application/octet-stream")) { uri ->
+        ownSheetOpen = false
+        val bytes = backupBytes; backupBytes = null
+        if (uri == null || bytes == null) return@registerForActivityResult
+        runCatching { contentResolver.openOutputStream(uri)?.use { it.write(bytes) } }
+            .onSuccess { snack("Backup saved. Keep the password safe: it can't be recovered.") }
+            .onFailure { snack("Couldn't save the backup") }
+    }
+    private var backupOpenCb: ((ByteArray?) -> Unit)? = null
+    private val backupOpenLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        ownSheetOpen = false
+        val cb = backupOpenCb; backupOpenCb = null
+        cb?.invoke(uri?.let { u -> runCatching { contentResolver.openInputStream(u)?.use { it.readBytes() } }.getOrNull() })
+    }
+
+    fun saveBackup(bytes: ByteArray) {
+        backupBytes = bytes
+        ownSheetOpen = true
+        val date = java.time.LocalDate.now().toString()
+        runCatching { backupSaveLauncher.launch("Ark backup $date.arkbackup") }.onFailure { ownSheetOpen = false; backupBytes = null }
+    }
+
+    fun openBackup(cb: (ByteArray?) -> Unit) {
+        backupOpenCb = cb
+        ownSheetOpen = true
+        runCatching { backupOpenLauncher.launch(arrayOf("*/*")) }.onFailure { ownSheetOpen = false; backupOpenCb = null; cb(null) }
+    }
+
+    /** Starts Ark again from scratch (after a restore, so everything reads the restored data). */
+    fun restartArk() {
+        val launch = packageManager.getLaunchIntentForPackage(packageName) ?: return
+        startActivity(Intent.makeRestartActivityTask(launch.component))
+        Runtime.getRuntime().exit(0)
+    }
+
     private var voiceCb: ((String) -> Unit)? = null
     private val voiceLauncher = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { res ->
         ownSheetOpen = false

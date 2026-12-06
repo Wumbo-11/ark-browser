@@ -595,8 +595,11 @@ object Browser {
     fun save() { main.removeCallbacks(saver); main.postDelayed(saver, 1_200) }
 
     /** [sync] also waits until the files are on disk (leaving the app, tests). */
+    /** Set while a backup is being restored: nothing in memory may overwrite the restored files before Ark restarts. */
+    @Volatile var frozen = false
+
     fun saveNow(sync: Boolean = false) {
-        if (!initialized) return
+        if (!initialized || frozen) return
         main.removeCallbacks(saver)
         if (Prefs.forget) return
         val arr = JSONArray()
@@ -612,7 +615,7 @@ object Browser {
     }
 
     private fun saveClosed() {
-        if (Prefs.forget) return
+        if (Prefs.forget || frozen) return
         val arr = JSONArray()
         closed.forEach { arr.put(JSONObject().put("id", it.id).put("url", it.url).put("title", it.title).put("desktop", it.desktop).put("at", it.at)) }
         SessionStore.writeClosed(arr.toString())

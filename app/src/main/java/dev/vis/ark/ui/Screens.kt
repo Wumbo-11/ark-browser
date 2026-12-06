@@ -79,6 +79,7 @@ import dev.vis.ark.data.Prefs
 import dev.vis.ark.net.Net
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.launch
 import org.mozilla.geckoview.StorageController
 import java.text.DateFormat
 import java.time.Instant
@@ -114,6 +115,7 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
     var burnDialog by remember { mutableStateOf(false) }
     var aiDialog by remember { mutableStateOf(false) }
     var profilesDialog by remember { mutableStateOf(false) }
+    var backupDialog by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     fun apply() = Engine.applySettings()
     LaunchedEffect(Unit) { Engine.refreshExtensions() }
@@ -351,6 +353,9 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
             item { ClickRow("Downloads", "${Downloads.all().size} files", 2, 4) { onOpen(Screen.Downloads) } }
             item { ClickRow("Add-ons", "${Engine.extensions.size} installed · uBlock Origin, Dark Reader…", 3, 4) { onOpen(Screen.Extensions) } }
 
+            item { SectionLabel("Backup") }
+            item { ClickRow("Encrypted backup", "Save or restore settings, profiles, tabs, history and passwords in one password-protected file", 0, 1) { backupDialog = true } }
+
             item { SectionLabel("Advanced") }
             item {
                 ToggleRow(
@@ -436,6 +441,7 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
     )
 
     if (aiDialog) AiProviderDialog { aiDialog = false }
+    if (backupDialog) BackupDialog(activity) { backupDialog = false }
     if (profilesDialog) ProfilesDialog(activity, onSwitched = onBack) { profilesDialog = false }
     if (clearDialog) ClearDataDialog { clearDialog = false }
     if (fireOnDialog) FireOnDialog { fireOnDialog = false }
@@ -455,6 +461,82 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
             TextButton({ burnDialog = false; onBack(); dev.vis.ark.browser.Fire.burn { Browser.host?.snack("Everything was erased") } }) { Text("Forget everything", color = cs.error) }
         },
         dismissButton = { TextButton({ burnDialog = false }) { Text("Cancel") } },
+    )
+}
+
+/** Encrypted backup: save one with a password, or restore one. */
+@Composable
+private fun BackupDialog(activity: MainActivity, onDone: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    var restoring by remember { mutableStateOf<ByteArray?>(null) }
+    var password by remember { mutableStateOf("") }
+    var again by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf<String?>(null) }
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    val saving = restoring == null
+    val ok = if (saving) password.length >= 8 && password == again else password.isNotEmpty()
+    AlertDialog(
+        onDismissRequest = { if (!busy) onDone() },
+        icon = { MIcon(Sym.Backup, null) },
+        title = { Text(if (saving) "Encrypted backup" else "Restore backup") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                Text(
+                    if (saving) "Settings, profiles, spaces, pins, open tabs, history, and saved passwords, cards and addresses, in one file locked with a password. " +
+                        "Website sign-ins aren't included. If you forget the password, the backup can't be opened."
+                    else "Settings are replaced; passwords, history and tabs are added to what's here. Ark restarts afterwards.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                OutlinedTextField(
+                    password, { password = it; error = null }, singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Backup password") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    supportingText = if (saving) ({ Text("At least 8 characters") }) else null,
+                )
+                if (saving) OutlinedTextField(
+                    again, { again = it }, singleLine = true, shape = RoundedCornerShape(16.dp), label = { Text("Same password again") },
+                    visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth(),
+                    isError = again.isNotEmpty() && again != password,
+                )
+                error?.let { Text(it, color = cs.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 6.dp)) }
+                if (busy) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(top = 12.dp))
+                if (saving) TextButton(onClick = {
+                    activity.openBackup { bytes -> if (bytes == null) error = "Couldn't read that file" else { restoring = bytes; password = ""; again = "" } }
+                }, enabled = !busy, modifier = Modifier.padding(top = 8.dp)) { MIcon(Sym.Upload, null); Spacer(Modifier.width(8.dp)); Text("Restore a backup instead") }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = ok && !busy, onClick = {
+                busy = true
+                val pw = password
+                val data = restoring
+                if (data == null) {
+                    Browser.saveNow(sync = true)
+                    scope.launch(Dispatchers.Default) {
+                        val r = runCatching { dev.vis.ark.data.Backup.export(activity, pw) }
+                        withContext(Dispatchers.Main) {
+                            busy = false
+                            r.onSuccess { activity.saveBackup(it); onDone() }.onFailure { error = "Couldn't make the backup: ${it.message}" }
+                        }
+                    }
+                } else {
+                    Browser.saveNow(sync = true)
+                    Browser.frozen = true
+                    scope.launch(Dispatchers.Default) {
+                        val r = runCatching { dev.vis.ark.data.Backup.restore(activity, data, pw) }
+                        withContext(Dispatchers.Main) {
+                            busy = false
+                            r.onSuccess { what ->
+                                Browser.host?.snack("Restored $what. Restarting…")
+                                kotlinx.coroutines.delay(1_200)
+                                activity.restartArk()
+                            }.onFailure { Browser.frozen = false; error = it.message ?: "Couldn't restore" }
+                        }
+                    }
+                }
+            }) { Text(if (saving) "Save backup" else "Restore") }
+        },
+        dismissButton = { TextButton(enabled = !busy, onClick = onDone) { Text("Cancel") } },
     )
 }
 

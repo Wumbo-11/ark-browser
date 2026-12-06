@@ -155,5 +155,38 @@ object HistoryStore {
 
     fun delete(url: String) = io.execute { helper.writableDatabase.delete("history", "url=?", arrayOf(url)); bump() }
     fun clear() = io.execute { helper.writableDatabase.delete("history", null, null); bump() }
+    /** Every row of one profile's history database (blocking; for the backup). */
+    fun dump(ctx: Context, profile: Int): org.json.JSONArray {
+        val arr = org.json.JSONArray()
+        val h = if (profile == Prefs.profile) helper else open(ctx, Profiles.historyDb(profile))
+        runCatching {
+            h.readableDatabase.rawQuery("SELECT url,title,visits,last FROM history ORDER BY last DESC LIMIT 20000", null).use { c ->
+                while (c.moveToNext()) arr.put(org.json.JSONArray().put(c.getString(0)).put(c.getString(1) ?: "").put(c.getInt(2)).put(c.getLong(3)))
+            }
+        }
+        if (h !== helper) runCatching { h.close() }
+        return arr
+    }
+
+    /** Merges rows from a backup into one profile's history (blocking). */
+    fun merge(ctx: Context, profile: Int, rows: org.json.JSONArray) {
+        val h = if (profile == Prefs.profile) helper else open(ctx, Profiles.historyDb(profile))
+        runCatching {
+            val db = h.writableDatabase
+            db.beginTransaction()
+            try {
+                for (i in 0 until rows.length()) {
+                    val r = rows.getJSONArray(i)
+                    // (No UPSERT before Android 11's SQLite: insert if new, then keep the larger counts.)
+                    db.execSQL("INSERT OR IGNORE INTO history(url,title,visits,last) VALUES(?,?,?,?)", arrayOf<Any>(r.getString(0), r.optString(1), r.optInt(2), r.optLong(3)))
+                    db.execSQL("UPDATE history SET visits=max(visits,?), last=max(last,?) WHERE url=?", arrayOf<Any>(r.optInt(2), r.optLong(3), r.getString(0)))
+                }
+                db.setTransactionSuccessful()
+            } finally { db.endTransaction() }
+        }
+        if (h !== helper) runCatching { h.close() }
+        bump()
+    }
+
     fun count(): Int = helper.readableDatabase.rawQuery("SELECT COUNT(*) FROM history", null).use { it.moveToFirst(); it.getInt(0) }
 }

@@ -149,7 +149,8 @@ object Vault {
         android.os.Handler(android.os.Looper.getMainLooper()).post { version.intValue++ }
     }
 
-    private fun save() {
+    /** Everything in the vault as JSON (for the encrypted backup). */
+    fun toJson(): JSONObject {
         val o = JSONObject()
         o.put("logins", JSONArray().apply {
             logins.forEach {
@@ -164,6 +165,29 @@ object Vault {
         o.put("addresses", JSONArray().apply {
             addresses.forEach { a -> put(JSONObject().put("guid", a.guid).put("fields", JSONObject(a.fields)).put("created", a.created)) }
         })
+        return o
+    }
+
+    /** Adds what a backup holds; a login for the same site and username, or the same card, is replaced. Returns how many. */
+    fun importJson(o: JSONObject): Int {
+        var n = 0
+        o.optJSONArray("logins")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).run {
+            upsertLogin(getString("origin"), optString("username"), optString("password"), optString("formActionOrigin").ifBlank { null }, optString("httpRealm").ifBlank { null }); n++
+        } }
+        o.optJSONArray("cards")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).run {
+            val num = optString("number")
+            upsertCard(optString("name"), num, optString("expMonth"), optString("expYear"), cards.firstOrNull { it.number == num }?.guid); n++
+        } }
+        o.optJSONArray("addresses")?.let { a -> for (i in 0 until a.length()) a.getJSONObject(i).run {
+            val f = optJSONObject("fields") ?: JSONObject()
+            val map = f.keys().asSequence().associateWith { f.optString(it) }
+            if (addresses.none { it.fields == map }) { upsertAddress(map); n++ }
+        } }
+        return n
+    }
+
+    private fun save() {
+        val o = toJson()
         runCatching {
             val tmp = File(file.parentFile, "$FILE.tmp")
             tmp.writeBytes(encrypt(o.toString().toByteArray(Charsets.UTF_8)))
