@@ -795,16 +795,30 @@ fun DownloadsScreen(activity: MainActivity, onBack: () -> Unit) {
     val list = Downloads.all()
     FullScreen("Downloads", onBack, actions = { IconButton(onClick = { activity.openDownloadsFolder() }) { MIcon(Sym.FolderOpen, "Open folder") } }) {
         LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 40.dp), modifier = Modifier.navigationBarsPadding()) {
-            val active = Downloads.active.entries.toList()
+            val active = Downloads.pending()
             if (active.isNotEmpty()) {
                 item { SectionLabel("In progress") }
-                items(active, key = { "a" + it.key }) { (_, v) ->
-                    Surface(shape = RoundedCornerShape(28.dp), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
-                        Column(Modifier.padding(18.dp)) {
-                            Text(v.first, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Spacer(Modifier.height(10.dp))
-                            if (v.second < 0) LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-                            else LinearWavyProgressIndicator(progress = { v.second }, modifier = Modifier.fillMaxWidth())
+                items(active, key = { "a" + it.id }) { d ->
+                    Surface(shape = RoundedCornerShape(rd(28.dp)), color = cs.surfaceContainerHigh, modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp)) {
+                        Column(Modifier.padding(start = 18.dp, end = 6.dp, top = 12.dp, bottom = 14.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) {
+                                    Text(d.name, style = MaterialTheme.typography.titleSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    val size = android.text.format.Formatter.formatShortFileSize(activity, d.written) +
+                                        (if (d.total > 0) " of " + android.text.format.Formatter.formatShortFileSize(activity, d.total) else "")
+                                    Text(
+                                        when (d.state) { Downloads.State.Running -> size; Downloads.State.Paused -> "Paused · $size"; Downloads.State.Failed -> "Stopped · $size" },
+                                        style = MaterialTheme.typography.bodySmall, color = if (d.state == Downloads.State.Failed) cs.error else cs.onSurfaceVariant,
+                                    )
+                                }
+                                if (d.state == Downloads.State.Running) {
+                                    if (d.resumable) IconButton(onClick = { Downloads.pause(d) }) { MIcon(Sym.Pause, "Pause") }
+                                } else IconButton(onClick = { Downloads.resume(activity, d) }, enabled = d.resumable) { MIcon(if (d.state == Downloads.State.Failed) Sym.Refresh else Sym.PlayArrow, if (d.state == Downloads.State.Failed) "Retry" else "Resume") }
+                                IconButton(onClick = { Downloads.discard(activity, d) }) { MIcon(Sym.Close, "Cancel and delete") }
+                            }
+                            Spacer(Modifier.height(8.dp))
+                            if (d.state == Downloads.State.Running && d.progress < 0) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(end = 12.dp))
+                            else androidx.compose.material3.LinearProgressIndicator(progress = { d.progress.coerceAtLeast(0f) }, modifier = Modifier.fillMaxWidth().padding(end = 12.dp))
                         }
                     }
                 }

@@ -815,7 +815,7 @@ object Browser {
                     closeIfEmpty(t)
                     return
                 }
-                Downloads.save(app, response, t.private)
+                Downloads.save(app, response, t.private, t.url)
                 closeIfEmpty(t)
             }
 

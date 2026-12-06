@@ -18,6 +18,10 @@ import android.webkit.MimeTypeMap
 import android.webkit.URLUtil
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
@@ -38,9 +42,28 @@ import kotlin.concurrent.thread
 object Downloads {
     data class Item(val id: Long, val name: String, val uri: String, val mime: String, val size: Long, val time: Long, val source: String)
 
+    enum class State { Running, Paused, Failed }
+
+    /**
+     * A download that hasn't finished. Saved (unless private) so it survives Android closing Ark: it comes back
+     * paused, and Resume carries on from the bytes already written.
+     */
+    class Active(
+        val id: Long, val name: String, val url: String, val mime: String, val private: Boolean, val referrer: String?,
+        total: Long, written: Long, uri: String?, state: State,
+    ) {
+        var total by mutableLongStateOf(total)
+        var written by mutableLongStateOf(written)
+        var uri: String? = uri
+        var state by mutableStateOf(state)
+        @Volatile var cancel = false
+        val progress: Float get() = if (total > 0) (written.toFloat() / total).coerceIn(0f, 1f) else -1f
+        /** Only an http(s) address can be fetched again; a PDF of a page or a blob can't. */
+        val resumable get() = url.startsWith("http")
+    }
+
     val items = mutableStateListOf<Item>()
-    /** id -> (name, progress 0..1 or -1 when unknown) */
-    val active = mutableStateMapOf<Long, Pair<String, Float>>()
+    val active = mutableStateMapOf<Long, Active>()
     private val main = Handler(Looper.getMainLooper())
     private var loaded = false
 
@@ -52,14 +75,34 @@ object Downloads {
             val o = arr.getJSONObject(i)
             items += Item(o.getLong("id"), o.getString("name"), o.getString("uri"), o.optString("mime"), o.optLong("size"), o.optLong("time"), o.optString("source"))
         }
+        // Downloads that were still going when Ark was closed come back paused (or, if every byte had already
+        // arrived, as finished files).
+        val pend = runCatching { JSONArray(Prefs.getString("downloadsActive") ?: "[]") }.getOrDefault(JSONArray())
+        for (i in 0 until pend.length()) {
+            val o = pend.getJSONObject(i)
+            val d = Active(o.getLong("id"), o.getString("name"), o.getString("url"), o.optString("mime"), false, o.optString("referrer").ifBlank { null },
+                o.optLong("total", -1), o.optLong("written"), o.optString("uri").ifBlank { null }, if (o.optString("state") == "Failed") State.Failed else State.Paused)
+            if (d.total > 0 && d.written >= d.total && d.uri != null) finish(Browser.app, d, notify = false)
+            else active[d.id] = d
+        }
     }
 
     fun all(): List<Item> { load(); return items }
+    fun pending(): List<Active> { load(); return active.values.sortedByDescending { it.id } }
 
     private fun persist() {
         val arr = JSONArray()
         items.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name).put("uri", it.uri).put("mime", it.mime).put("size", it.size).put("time", it.time).put("source", it.source)) }
         Prefs.putString("downloads", arr.toString())
+    }
+
+    private fun persistActive() {
+        val arr = JSONArray()
+        active.values.filter { !it.private && it.resumable && it.uri != null }.forEach {
+            arr.put(JSONObject().put("id", it.id).put("name", it.name).put("url", it.url).put("mime", it.mime).put("referrer", it.referrer ?: "")
+                .put("total", it.total).put("written", it.written).put("uri", it.uri).put("state", it.state.name))
+        }
+        Prefs.putString("downloadsActive", arr.toString())
     }
 
     private fun header(r: WebResponse, name: String) = r.headers.entries.firstOrNull { it.key.equals(name, true) }?.value
@@ -77,78 +120,147 @@ object Downloads {
 
     /** Download a URL through Gecko's network stack (keeps cookies), e.g. from a long-press menu. */
     fun fetch(ctx: Context, url: String, referrer: String?, private: Boolean) {
-        val req = WebRequest.Builder(url).apply { if (referrer != null && referrer.startsWith("http")) referrer(referrer) }.build()
         Browser.host?.snack("Downloading…")
-        GeckoWebExecutor(Engine.runtime).fetch(req, if (private) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE)
-            .accept({ r -> if (r != null) save(ctx, r, private) }, { e -> Browser.host?.snack("Download failed: ${e?.message}") })
+        request(url, referrer, private, 0).accept({ r -> if (r != null) save(ctx, r, private, referrer) }, { e -> Browser.host?.snack("Download failed: ${e?.message}") })
     }
 
-    fun save(ctx: Context, r: WebResponse, private: Boolean) {
+    private fun request(url: String, referrer: String?, private: Boolean, from: Long): org.mozilla.geckoview.GeckoResult<WebResponse> {
+        val req = WebRequest.Builder(url).apply {
+            if (referrer != null && referrer.startsWith("http")) referrer(referrer)
+            if (from > 0) header("Range", "bytes=$from-")
+        }.build()
+        return GeckoWebExecutor(Engine.runtime).fetch(req, if (private) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE)
+    }
+
+    fun save(ctx: Context, r: WebResponse, private: Boolean, referrer: String? = null) {
         load()
         val body = r.body ?: run { Browser.host?.snack("Nothing to download"); return }
         val mime = header(r, "content-type")?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
         val name = fileName(r, mime)
         val total = header(r, "content-length")?.toLongOrNull() ?: -1L
-        saveStream(ctx, body, name, mime, total, r.uri, private)
+        start(ctx, Active(System.currentTimeMillis(), name, r.uri, mime, private, referrer, total, 0, null, State.Running), body, append = false)
     }
 
     fun saveStream(ctx: Context, body: java.io.InputStream, name: String, mime: String, total: Long, source: String, private: Boolean) {
         load()
-        val id = System.currentTimeMillis()
+        start(ctx, Active(System.currentTimeMillis(), name, source, mime, private, null, total, 0, null, State.Running), body, append = false)
+    }
+
+    /** Creates the (pending) file in Downloads the first time; later runs append to it. */
+    private fun target(ctx: Context, d: Active): Uri {
+        d.uri?.let { return Uri.parse(it) }
+        val resolver = ctx.contentResolver
+        val uri = if (Build.VERSION.SDK_INT >= 29) {
+            val values = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, d.name)
+                put(MediaStore.Downloads.MIME_TYPE, d.mime)
+                put(MediaStore.Downloads.IS_PENDING, 1)
+            }
+            resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw Exception("Storage unavailable")
+        } else {
+            val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)!!.apply { mkdirs() }
+            var f = File(dir, d.name); var i = 1
+            while (f.exists()) f = File(dir, d.name.substringBeforeLast('.') + " ($i)." + d.name.substringAfterLast('.', "bin")).also { i++ }
+            FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
+        }
+        d.uri = uri.toString()
+        return uri
+    }
+
+    private fun start(ctx: Context, d: Active, body: java.io.InputStream, append: Boolean) {
+        d.cancel = false
         main.post {
-            active[id] = name to -1f
-            Browser.host?.snack("Downloading $name")
+            d.state = State.Running
+            if (active[d.id] == null) { active[d.id] = d; Browser.host?.snack("Downloading ${d.name}") }
+            persistActive()
         }
         Notifier.ensureChannels(ctx)
-        thread(name = "download-$id") {
-            val resolver = ctx.contentResolver
-            var outUri: Uri? = null
-            var written = 0L
+        thread(name = "download-${d.id}") {
             try {
-                if (Build.VERSION.SDK_INT >= 29) {
-                    val values = ContentValues().apply {
-                        put(MediaStore.Downloads.DISPLAY_NAME, name)
-                        put(MediaStore.Downloads.MIME_TYPE, mime)
-                        put(MediaStore.Downloads.IS_PENDING, 1)
-                    }
-                    outUri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values) ?: throw Exception("Storage unavailable")
-                } else {
-                    val dir = ctx.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)!!.apply { mkdirs() }
-                    var f = File(dir, name); var i = 1
-                    while (f.exists()) f = File(dir, name.substringBeforeLast('.') + " ($i)." + name.substringAfterLast('.', "bin")).also { i++ }
-                    outUri = FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f)
-                }
-                resolver.openOutputStream(outUri!!)!!.use { out ->
+                val out = target(ctx, d)
+                main.post { persistActive() }
+                ctx.contentResolver.openOutputStream(out, if (append) "wa" else "wt")!!.use { o ->
                     body.use { input ->
                         val buf = ByteArray(64 * 1024)
                         var last = 0L
-                        while (true) {
+                        while (!d.cancel) {
                             val n = input.read(buf); if (n < 0) break
-                            out.write(buf, 0, n); written += n
+                            o.write(buf, 0, n)
+                            val w = d.written + n
+                            d.written = w
                             val now = System.currentTimeMillis()
-                            if (now - last > 300) {
+                            if (now - last > 400) {
                                 last = now
-                                val p = if (total > 0) written.toFloat() / total else -1f
-                                main.post { active[id] = name to p }
-                                Notifier.progress(ctx, id, name, p)
+                                Notifier.progress(ctx, d.id, d.name, d.progress)
+                                main.post { persistActive() }
                             }
                         }
                     }
                 }
-                if (Build.VERSION.SDK_INT >= 29) resolver.update(outUri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
-                val item = Item(id, name, outUri.toString(), mime, written, System.currentTimeMillis(), source.take(500))
-                main.post {
-                    active.remove(id)
-                    if (!private) { items.add(0, item); persist() }
-                    Browser.host?.snack("Downloaded $name", "Open") { open(ctx, item) }
+                if (d.cancel) {
+                    main.post { if (active[d.id] === d) { d.state = State.Paused; persistActive() } }
+                    Notifier.cancel(ctx, d.id)
+                    return@thread
                 }
-                Notifier.done(ctx, id, item)
+                main.post { finish(ctx, d, notify = true) }
             } catch (e: Exception) {
-                runCatching { if (outUri != null && Build.VERSION.SDK_INT >= 29) resolver.delete(outUri, null, null) }
-                main.post { active.remove(id); Browser.host?.snack("Download failed: ${e.message ?: name}") }
-                Notifier.cancel(ctx, id)
+                main.post {
+                    if (active[d.id] !== d) return@post
+                    if (d.resumable && !d.private && d.uri != null) {
+                        d.state = State.Failed; persistActive()
+                        Browser.host?.snack("Download stopped: ${d.name}", "Retry") { resume(ctx, d) }
+                    } else {
+                        discard(ctx, d)
+                        Browser.host?.snack("Download failed: ${e.message ?: d.name}")
+                    }
+                }
+                Notifier.cancel(ctx, d.id)
             }
         }
+    }
+
+    /** Every byte is in: the file becomes visible in Downloads and joins the list. */
+    private fun finish(ctx: Context, d: Active, notify: Boolean) {
+        val uri = Uri.parse(d.uri ?: return)
+        if (Build.VERSION.SDK_INT >= 29) runCatching { ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null) }
+        val item = Item(d.id, d.name, uri.toString(), d.mime, d.written, System.currentTimeMillis(), d.url.take(500))
+        active.remove(d.id); persistActive()
+        if (!d.private) { items.add(0, item); persist() }
+        if (notify) {
+            Browser.host?.snack("Downloaded ${d.name}", "Open") { open(ctx, item) }
+            Notifier.done(ctx, d.id, item)
+        }
+    }
+
+    fun pause(d: Active) { d.cancel = true }
+
+    /**
+     * Carries on from the bytes already saved, asking the site for the rest (HTTP Range). A site that sends the
+     * whole file again starts it over cleanly.
+     */
+    fun resume(ctx: Context, d: Active) {
+        if (!d.resumable || d.state == State.Running) return
+        d.state = State.Running
+        val from = if (d.uri != null) d.written else 0L
+        request(d.url, d.referrer, d.private, from).accept({ r ->
+            val body = r?.body ?: run { main.post { d.state = State.Failed; persistActive() }; return@accept }
+            val partial = r.statusCode == 206 && from > 0
+            if (!partial) {
+                d.written = 0
+                (r.headers.entries.firstOrNull { it.key.equals("content-length", true) }?.value?.toLongOrNull())?.let { d.total = it }
+            } else if (d.total <= 0) {
+                r.headers.entries.firstOrNull { it.key.equals("content-range", true) }?.value?.substringAfter('/')?.toLongOrNull()?.let { d.total = it }
+            }
+            start(ctx, d, body, append = partial)
+        }, { e -> main.post { d.state = State.Failed; persistActive(); Browser.host?.snack("Couldn't resume: ${e?.message ?: d.name}") } })
+    }
+
+    /** Stops a download and deletes what it had saved so far. */
+    fun discard(ctx: Context, d: Active) {
+        d.cancel = true
+        active.remove(d.id); persistActive()
+        Notifier.cancel(ctx, d.id)
+        d.uri?.let { u -> thread { runCatching { ctx.contentResolver.delete(Uri.parse(u), null, null) } } }
     }
 
     fun openIntent(item: Item) = Intent(Intent.ACTION_VIEW).apply {
