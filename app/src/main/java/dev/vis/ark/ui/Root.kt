@@ -184,7 +184,15 @@ fun ArkRoot(activity: MainActivity) {
             MenuAction.Extensions -> { sheet = null; screen = Screen.Extensions }
             MenuAction.Settings -> { sheet = null; screen = Screen.Settings }
             MenuAction.PrivateTab -> sheet = Sheet.Search(private = true)
-            MenuAction.HomeScreen -> { sheet = null; t?.let { activity.addToHomeScreen(it.url, it.displayTitle) } }
+            MenuAction.HomeScreen -> {
+                sheet = null
+                t?.let { tt ->
+                    // A site with a web app manifest installs as an app of its own; any other page gets a shortcut.
+                    if (dev.vis.ark.browser.WebApps.installable(tt)) kotlin.concurrent.thread {
+                        runCatching { dev.vis.ark.browser.WebApps.install(activity, tt) }.onFailure { Browser.host?.snack("Couldn't install: ${it.message}") }
+                    } else activity.addToHomeScreen(tt.url, tt.displayTitle)
+                }
+            }
             MenuAction.Pdf -> {
                 sheet = null
                 t?.session?.saveAsPdf()?.accept({ stream ->

@@ -65,6 +65,10 @@ class Tab(
     /** The "tap what to hide" picker is up on the page. */
     var picking by mutableStateOf(false)
     var lastUsed = System.currentTimeMillis()
+    /** The page's web app manifest (Menu › Install app), as Gecko processed it. */
+    var manifest by mutableStateOf<JSONObject?>(null)
+    /** Set for an installed web app's window: addresses outside it open in Ark instead. */
+    var appScope: String? = null
     /** The space this tab belongs to (0: none). */
     var space by mutableIntStateOf(0)
 

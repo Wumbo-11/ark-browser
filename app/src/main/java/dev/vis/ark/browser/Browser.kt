@@ -46,6 +46,8 @@ interface Host {
     fun printPdf(pdf: java.io.InputStream, title: String, done: (Boolean) -> Unit)
     /** Fingerprint, face or screen lock; true straight away when the phone has no screen lock. */
     fun verifyUser(title: String, cb: (Boolean) -> Unit)
+    /** Bring Ark's main window to the front (from an installed web app's window). */
+    fun openArk() {}
 }
 
 /** Requests from web content that the UI must answer. */
@@ -401,6 +403,15 @@ object Browser {
     }
 
     /** Load what the user typed into the search sheet. */
+    /** A page outside the tab list: an installed web app's own window. */
+    fun openStandalone(t: Tab, url: String): GeckoSession {
+        val s = createSession(t)
+        s.open(Engine.runtime)
+        t.session = s
+        s.loadUri(url)
+        return s
+    }
+
     fun open(input: String, inNewTab: Boolean, private: Boolean = false) {
         val url = Search.resolve(input)
         val cur = current
@@ -717,7 +728,7 @@ object Browser {
                 val hostChanged = hostOf(url) != hostOf(t.url)
                 t.url = url
                 if (t.private) dev.vis.ark.net.Net.keepOffDisk(hostOf(url)) else Prefs.touch(Fire.siteOf(url))
-                if (hostChanged) { t.themeColor = null; t.iconUrl = null; t.zoom = Prefs.zoomFor(t.host) }
+                if (hostChanged) { t.themeColor = null; t.iconUrl = null; t.manifest = null; t.zoom = Prefs.zoomFor(t.host) }
                 save()
             }
 
@@ -737,6 +748,12 @@ object Browser {
                     return GeckoResult.deny()
                 }
                 val scheme = request.uri.substringBefore(':').lowercase()
+                // An installed web app keeps to its own pages; a link elsewhere opens in Ark.
+                val scope = t.appScope
+                if (scope != null && (scheme == "http" || scheme == "https") && !request.uri.startsWith(scope) && !request.isRedirect) {
+                    main.post { newTab(request.uri); host?.openArk() }
+                    return GeckoResult.deny()
+                }
                 if (scheme in internalSchemes) return GeckoResult.allow()
                 val opened = host?.openExternal(request.uri) == true
                 if (!opened && scheme == "intent") {
@@ -758,7 +775,7 @@ object Browser {
                 nt.session = ns
                 val idx = tabs.indexOf(t)
                 tabs.add(if (idx >= 0) idx + 1 else tabs.size, nt)
-                main.post { select(nt) }
+                main.post { select(nt); if (t.appScope != null) host?.openArk() }
                 return GeckoResult.fromValue(ns)
             }
 
@@ -861,6 +878,7 @@ object Browser {
             override fun onKill(session: GeckoSession) = recover(t, session, crashed = false)
 
             override fun onWebAppManifest(session: GeckoSession, manifest: JSONObject) {
+                t.manifest = manifest
                 if (t.themeColor == null) manifest.optString("theme_color").takeIf { it.startsWith("#") }?.let {
                     runCatching { t.themeColor = androidx.compose.ui.graphics.Color(android.graphics.Color.parseColor(it)) }
                 }

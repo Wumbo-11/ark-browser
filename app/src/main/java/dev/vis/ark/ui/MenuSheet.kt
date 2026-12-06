@@ -198,7 +198,8 @@ private fun MenuSheetBody(tab: Tab?, onAction: (MenuAction) -> Unit, onDismiss: 
         ConnectedRow(
             listOf(
                 Triple(Sym.VisibilityOff, "Private") { onAction(MenuAction.PrivateTab) },
-                Triple(Sym.AddToHomeScreen, "Home") { onAction(MenuAction.HomeScreen) },
+                if (tab != null && dev.vis.ark.browser.WebApps.installable(tab)) Triple(Sym.InstallMobile, "Install") { onAction(MenuAction.HomeScreen) }
+                else Triple(Sym.AddToHomeScreen, "Home") { onAction(MenuAction.HomeScreen) },
                 Triple(Sym.PictureAsPdf, "PDF") { onAction(MenuAction.Pdf) },
                 Triple(Sym.Print, "Print") { onAction(MenuAction.Print) },
             ), height = 70.dp, iconSize = 24.dp, container = cs.surfaceContainerHigh, topRow = false, bottomRow = false,

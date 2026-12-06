@@ -116,6 +116,7 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
     var aiDialog by remember { mutableStateOf(false) }
     var profilesDialog by remember { mutableStateOf(false) }
     var backupDialog by remember { mutableStateOf(false) }
+    var appsDialog by remember { mutableStateOf(false) }
     val cs = MaterialTheme.colorScheme
     fun apply() = Engine.applySettings()
     LaunchedEffect(Unit) { Engine.refreshExtensions() }
@@ -341,17 +342,22 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
             item { SectionLabel("Your stuff") }
             item {
                 val n = dev.vis.ark.data.Vault.logins.size
-                ClickRow("Passwords, passkeys & autofill", if (n == 0) "Save passwords, cards and addresses · passkeys" else "$n saved ${if (n == 1) "password" else "passwords"} · passkeys · cards · addresses", 0, 4) { onOpen(Screen.Passwords) }
+                ClickRow("Passwords, passkeys & autofill", if (n == 0) "Save passwords, cards and addresses · passkeys" else "$n saved ${if (n == 1) "password" else "passwords"} · passkeys · cards · addresses", 0, 5) { onOpen(Screen.Passwords) }
             }
             item {
                 // Counted off the main thread: a long history made opening Settings stutter.
                 var pages by remember { mutableStateOf<Int?>(null) }
                 val hv = HistoryStore.version.intValue
                 LaunchedEffect(hv) { pages = withContext(Dispatchers.IO) { runCatching { HistoryStore.count() }.getOrDefault(0) } }
-                ClickRow("History", pages?.let { "$it pages" } ?: "Pages you've visited", 1, 4) { onOpen(Screen.History) }
+                ClickRow("History", pages?.let { "$it pages" } ?: "Pages you've visited", 1, 5) { onOpen(Screen.History) }
             }
-            item { ClickRow("Downloads", "${Downloads.all().size} files", 2, 4) { onOpen(Screen.Downloads) } }
-            item { ClickRow("Add-ons", "${Engine.extensions.size} installed · uBlock Origin, Dark Reader…", 3, 4) { onOpen(Screen.Extensions) } }
+            item { ClickRow("Downloads", "${Downloads.all().size} files", 2, 5) { onOpen(Screen.Downloads) } }
+            item { ClickRow("Add-ons", "${Engine.extensions.size} installed · uBlock Origin, Dark Reader…", 3, 5) { onOpen(Screen.Extensions) } }
+            item {
+                dev.vis.ark.browser.WebApps.load()
+                val n = dev.vis.ark.browser.WebApps.apps.size
+                ClickRow("Installed web apps", if (n == 0) "Install a site from the menu when it offers an app" else "$n installed", 4, 5) { appsDialog = true }
+            }
 
             item { SectionLabel("Backup") }
             item { ClickRow("Encrypted backup", "Save or restore settings, profiles, tabs, history and passwords in one password-protected file", 0, 1) { backupDialog = true } }
@@ -442,6 +448,22 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
 
     if (aiDialog) AiProviderDialog { aiDialog = false }
     if (backupDialog) BackupDialog(activity) { backupDialog = false }
+    if (appsDialog) AlertDialog(
+        onDismissRequest = { appsDialog = false },
+        title = { Text("Installed web apps") },
+        text = {
+            Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState())) {
+                if (dev.vis.ark.browser.WebApps.apps.isEmpty()) Text("None yet. When a site can be installed, the menu shows Install instead of Home.")
+                dev.vis.ark.browser.WebApps.apps.toList().forEach { a ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(a.name, Modifier.weight(1f).clip(CircleShape).clickable { activity.startActivity(dev.vis.ark.browser.WebApps.launchIntent(activity, a).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }.padding(vertical = 12.dp), style = MaterialTheme.typography.titleMedium)
+                        IconButton({ dev.vis.ark.browser.WebApps.remove(activity, a) }) { MIcon(Sym.Delete, "Remove ${a.name}") }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ appsDialog = false }) { Text("Done") } },
+    )
     if (profilesDialog) ProfilesDialog(activity, onSwitched = onBack) { profilesDialog = false }
     if (clearDialog) ClearDataDialog { clearDialog = false }
     if (fireOnDialog) FireOnDialog { fireOnDialog = false }
