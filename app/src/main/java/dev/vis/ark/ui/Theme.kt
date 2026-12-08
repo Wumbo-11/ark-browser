@@ -12,6 +12,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +76,10 @@ private val ArkType = Typography(
     labelSmall = base.labelSmall,
 )
 
+/** Range of Settings › Appearance › Interface size. */
+const val UI_SCALE_MIN = 0.75f
+const val UI_SCALE_MAX = 1.25f
+
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
 @Composable
 fun ArkTheme(content: @Composable () -> Unit) {
@@ -97,8 +104,14 @@ fun ArkTheme(content: @Composable () -> Unit) {
         ),
         motionScheme = MotionScheme.expressive(),
         typography = ArkType,
-        content = content,
-    )
+    ) {
+        // Ark's own interface size: scales layout and text together, on top of the system's display
+        // and font size. GeckoView draws web pages itself, so sites keep their own zoom.
+        val base = LocalDensity.current
+        val s = Prefs.uiScale.coerceIn(UI_SCALE_MIN, UI_SCALE_MAX)
+        // Always the same wrapper (even at 100%), so changing the size keeps open screens and their state.
+        CompositionLocalProvider(LocalDensity provides Density(base.density * s, base.fontScale), content = content)
+    }
 }
 
 /** A corner radius scaled by Settings › Appearance › Corners. */

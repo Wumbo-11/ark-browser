@@ -115,15 +115,24 @@ object HistoryStore {
     fun visit(url: String, title: String?) {
         if (!url.startsWith("http")) return
         io.execute {
-            val db = helper.writableDatabase
-            val now = System.currentTimeMillis()
-            db.execSQL(
-                "INSERT INTO history(url,title,visits,last) VALUES(?,?,1,?) " +
-                    "ON CONFLICT(url) DO UPDATE SET visits=visits+1, last=excluded.last, " +
-                    "title=CASE WHEN excluded.title<>'' THEN excluded.title ELSE history.title END",
-                arrayOf<Any>(url, title ?: "", now)
-            )
-            bump()
+            // No UPSERT ("ON CONFLICT … DO UPDATE"): it needs SQLite 3.24, and Android 8–10 ship older
+            // versions, where it threw on the first page visited and took the whole app down.
+            // Update the existing row, or insert a new one; [io] is a single thread, so nothing races.
+            runCatching {
+                val db = helper.writableDatabase
+                val now = System.currentTimeMillis()
+                db.beginTransaction()
+                try {
+                    db.execSQL(
+                        "UPDATE history SET visits=visits+1, last=?, title=CASE WHEN ?<>'' THEN ? ELSE title END WHERE url=?",
+                        arrayOf<Any>(now, title ?: "", title ?: "", url)
+                    )
+                    val updated = db.rawQuery("SELECT changes()", null).use { it.moveToFirst() && it.getInt(0) > 0 }
+                    if (!updated) db.execSQL("INSERT INTO history(url,title,visits,last) VALUES(?,?,1,?)", arrayOf<Any>(url, title ?: "", now))
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+                bump()
+            }.onFailure { android.util.Log.w("Ark", "Couldn't save a history visit", it) }
         }
     }
 

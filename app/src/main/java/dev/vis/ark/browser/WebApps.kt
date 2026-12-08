@@ -146,7 +146,8 @@ object WebApps {
         val sm = ctx.getSystemService(ShortcutManager::class.java) ?: return
         val list = apps.filter { it.share != null }.take(4).map { a ->
             ShortcutInfo.Builder(ctx, "share-" + a.id).setShortLabel(a.name.take(24)).setIcon(icon(ctx, a))
-                .setCategories(setOf(SHARE_CATEGORY)).setLongLived(true)
+                .setCategories(setOf(SHARE_CATEGORY))
+                .apply { if (android.os.Build.VERSION.SDK_INT >= 29) setLongLived(true) } // Android 10+ only
                 .setIntent(launchIntent(ctx, a)).build()
         }
         runCatching {

@@ -114,6 +114,8 @@ object Prefs {
     var autoplay by Pref("autoplay", 0)            // 0 allow all, 1 block audible, 2 block all
     var desktopDefault by Pref("desktopDefault", false)
     var fontScale by Pref("fontScale", 1f)
+    /** Size of Ark's own interface (bars, menus, settings, tab cards), independent of the system's display size. Web pages are not affected. */
+    var uiScale by Pref("uiScale", 1f)
     var remoteDebugging by Pref("remoteDebugging", false)
     var uaArk by Pref("uaArk", true)                // append "Ark/<version>" to the user agent
     var autoHideBar by Pref("autoHideBar", false)  // slide the bottom bar away while scrolling down a page

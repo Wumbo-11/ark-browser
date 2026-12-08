@@ -56,7 +56,7 @@ Setup      Install Ark.apk and open it. Optionally set it as your default browse
 | **Profiles** | Separate tabs, history, cookies and sign-ins for work, home, school… |
 | **Web apps** | Install sites as apps with their own icon and window |
 | **Reader tools** | Reading mode, Listen (read aloud), hide elements for good, translate on device |
-| **Themes** | Material You or any accent colour, adjustable corners, OLED black, dark mode for every site |
+| **Themes** | Material You or any accent colour, adjustable interface size and corners, OLED black, dark mode for every site |
 | **Privacy** | Tracking protection, HTTPS-only, Global Privacy Control, DNS over HTTPS, forget-on-close, app lock |
 | **Encrypted backup** | Everything important in one password-protected file |
 | **Widgets** | A search bar and your pinned sites on the home screen |
@@ -135,6 +135,7 @@ Two home-screen **widgets** come with Ark: a search bar (with a private-tab butt
 Built on Google's Material 3 Expressive: connected button groups, spring motion, expressive shapes, wavy progress. In **Settings › Appearance**:
 
 - **Colour**: your wallpaper's colours (Material You, Android 12+), Ark pink, a preset, or any hue from a slider.
+- **Interface size**: make Ark's own bars, menus, settings and tabs smaller or bigger (75–125%) without touching your other apps or Android's display size. Websites keep their own zoom.
 - **Corners**: from crisp to extra round; cards, sheets, settings and tab cards all follow.
 - **Theme**: system, light, dark, and a dedicated **OLED true-black** mode.
 - **Darken every site**: with websites shown dark, sites that have no dark mode of their own are darkened too, by a built-in [Dark Reader](https://darkreader.org).
