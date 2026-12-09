@@ -110,7 +110,7 @@ object Updater {
     }
 
     /**
-     * The APK built for this device's CPU. Releases ship Ark.apk (arm64) and Ark-x86_64.apk;
+     * The APK built for this device's CPU. Releases ship Ark.apk (arm64), Ark-armeabi-v7a.apk (32-bit ARM) and Ark-x86_64.apk;
      * Ark-<abi>.apk is also recognised in case more builds are added later.
      */
     private fun pickAsset(apks: List<JSONObject>): JSONObject? {

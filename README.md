@@ -198,7 +198,7 @@ Ark updates itself from GitHub releases (Settings › Updates), checking that ea
 
 ## Compatibility
 
-Android 8.0 (API 26) and up. The `Ark.apk` release targets **arm64** (every modern phone); an **x86_64** build (`Ark-x86_64.apk`) is provided for emulators.
+Android 8.0 (API 26) and up. The `Ark.apk` release targets **arm64** (most phones). Phones whose Android is 32-bit, such as many Android Go phones with 2–4 GB of RAM, need `Ark-armeabi-v7a.apk`: if Android says Ark isn't compatible with your phone, install that one. An **x86_64** build (`Ark-x86_64.apk`) is provided for emulators.
 
 ## Build
 

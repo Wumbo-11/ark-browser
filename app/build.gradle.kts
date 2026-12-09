@@ -32,8 +32,8 @@ android {
         applicationId = "dev.vis.ark"
         minSdk = 26
         targetSdk = 36
-        versionCode = 28
-        versionName = "1.8.1"
+        versionCode = 29
+        versionName = "1.8.2"
         buildConfigField("String", "UPDATE_REPO", "\"visiuun/ark-browser\"")
         // SHA-256 of Ark's release signing certificate. The updater won't install an APK signed with anything else,
         // even one that came from the right GitHub repository.
@@ -48,6 +48,11 @@ android {
         create("arm64") {
             dimension = "abi"
             ndk { abiFilters += "arm64-v8a" }
+        }
+        // 32-bit ARM: Android Go phones (e.g. Infinix Smart 9) run a 32-bit-only system even on 64-bit CPUs.
+        create("arm32") {
+            dimension = "abi"
+            ndk { abiFilters += "armeabi-v7a" }
         }
         create("x64") {
             dimension = "abi"
@@ -95,6 +100,7 @@ android {
 dependencies {
     val gecko = "161.0.20261118180411"
     "arm64Implementation"("org.mozilla.geckoview:geckoview-arm64-v8a:$gecko")
+    "arm32Implementation"("org.mozilla.geckoview:geckoview-armeabi-v7a:$gecko")
     "x64Implementation"("org.mozilla.geckoview:geckoview-x86_64:$gecko")
 
     implementation(platform("androidx.compose:compose-bom:2026.09.00"))
