@@ -19,6 +19,7 @@ import android.webkit.URLUtil
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -56,6 +57,10 @@ object Downloads {
         var written by mutableLongStateOf(written)
         var uri: String? = uri
         var state by mutableStateOf(state)
+        var engine by mutableStateOf("Browser")
+        var speed by mutableStateOf("")
+        var connections by mutableIntStateOf(0)
+        var eta by mutableStateOf("")
         @Volatile var cancel = false
         @Volatile var proc: Process? = null
         val progress: Float get() = if (total > 0) (written.toFloat() / total).coerceIn(0f, 1f) else -1f
@@ -176,6 +181,9 @@ object Downloads {
 
     private val aria2SizeRe = Regex("""(\d+(?:\.\d+)?)(TiB|GiB|MiB|KiB|B)/(\d+(?:\.\d+)?)(TiB|GiB|MiB|KiB|B)""")
     private val aria2PctRe = Regex("""\((\d{1,3})%\)""")
+    private val aria2CnRe = Regex("""CN:(\d+)""")
+    private val aria2DlRe = Regex("""DL:([0-9.]+(?:TiB|GiB|MiB|KiB|B))""")
+    private val aria2EtaRe = Regex("""ETA:([0-9a-zA-Z]+)""")
 
     private fun toBytes(num: Double, unit: String): Long = when (unit) {
         "KiB" -> (num * 1024.0).toLong()
@@ -190,6 +198,10 @@ object Downloads {
         val threads = Prefs.aria2Threads.coerceIn(1, 32)
         main.post {
             d.state = State.Running
+            d.engine = "aria2"
+            d.speed = ""
+            d.connections = 0
+            d.eta = ""
             d.cancel = false
             if (active[d.id] == null) {
                 active[d.id] = d
@@ -252,6 +264,9 @@ object Downloads {
                                 d.written = (d.total * pct) / 100L
                             }
                         }
+                        aria2CnRe.find(line)?.groupValues?.get(1)?.toIntOrNull()?.let { d.connections = it }
+                        aria2DlRe.find(line)?.groupValues?.get(1)?.let { d.speed = "$it/s" }
+                        aria2EtaRe.find(line)?.groupValues?.get(1)?.let { d.eta = it }
                         val now = System.currentTimeMillis()
                         if (now - lastNotify > 450) {
                             lastNotify = now
@@ -301,6 +316,12 @@ object Downloads {
 
     private fun fallbackToGecko(ctx: Context, d: Active) {
         if (d.cancel || active[d.id] !== d) return
+        main.post {
+            d.engine = "Browser (fallback)"
+            d.connections = 1
+            d.speed = ""
+            d.eta = ""
+        }
         request(d.url, d.referrer, d.private, 0).accept({ r ->
             val body = r?.body
             if (body == null || d.cancel || active[d.id] !== d) {
@@ -364,15 +385,24 @@ object Downloads {
                 ctx.contentResolver.openOutputStream(out, if (append) "wa" else "wt")!!.use { o ->
                     body.use { input ->
                         val buf = ByteArray(64 * 1024)
-                        var last = 0L
+                        var last = System.currentTimeMillis()
+                        var lastBytes = d.written
                         while (!d.cancel) {
                             val n = input.read(buf); if (n < 0) break
                             o.write(buf, 0, n)
                             val w = d.written + n
                             d.written = w
                             val now = System.currentTimeMillis()
-                            if (now - last > 400) {
+                            if (now - last > 500) {
+                                val dt = (now - last).coerceAtLeast(1L)
+                                val bps = ((w - lastBytes) * 1000L) / dt
                                 last = now
+                                lastBytes = w
+                                d.speed = android.text.format.Formatter.formatShortFileSize(ctx, bps) + "/s"
+                                if (d.total > w && bps > 0) {
+                                    val sec = (d.total - w) / bps
+                                    d.eta = if (sec >= 60) "${sec / 60}m${sec % 60}s" else "${sec}s"
+                                } else d.eta = ""
                                 Notifier.progress(ctx, d.id, d.name, d.progress)
                                 main.post { persistActive() }
                             }

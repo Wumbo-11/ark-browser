@@ -1074,6 +1074,19 @@ fun DownloadsScreen(activity: MainActivity, onBack: () -> Unit) {
                                         when (d.state) { Downloads.State.Running -> size; Downloads.State.Paused -> "Paused · $size"; Downloads.State.Failed -> "Stopped · $size" },
                                         style = MaterialTheme.typography.bodySmall, color = if (d.state == Downloads.State.Failed) cs.error else cs.onSurfaceVariant,
                                     )
+                                    if (d.state == Downloads.State.Running) {
+                                        val isAria = d.engine == "aria2"
+                                        val meta = buildList {
+                                            add(if (isAria) "aria2 (${d.connections.takeIf { it > 0 }?.let { "${it}x" } ?: "connecting"})" else d.engine)
+                                            if (d.speed.isNotBlank()) add(d.speed)
+                                            if (d.eta.isNotBlank()) add("ETA ${d.eta}")
+                                        }.joinToString(" · ")
+                                        Text(
+                                            meta,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (isAria) cs.primary else cs.onSurfaceVariant,
+                                        )
+                                    }
                                 }
                                 if (d.state == Downloads.State.Running) {
                                     if (d.resumable) IconButton(onClick = { Downloads.pause(d) }) { MIcon(Sym.Pause, "Pause") }
