@@ -129,6 +129,10 @@ object Prefs {
     var sleepAfter by Pref("sleepAfter", 1)        // put idle tabs to sleep after: 0 five minutes, 1 half an hour, 2 two hours, 3 never
     var closeAfter by Pref("closeAfter", 0)        // close tabs not used for: 0 never, 1 a day, 2 a week, 3 a month
     var preconnect by Pref("preconnect", true)     // open the connection to a site while its address is still being typed
+    var tabGrouping by Pref("tabGrouping", true)   // Chrome-style tab groups in the tab switcher
+    var autoNextPage by Pref("autoNextPage", false) // auto-load and append the next page while scrolling
+    var aria2Enabled by Pref("aria2Enabled", true) // use bundled aria2-next for multi-thread HTTP(S) downloads
+    var aria2Threads by Pref("aria2Threads", 16)   // number of connections/splits for aria2-next (8, 16, 32)
     var readerSize by Pref("readerSize", 100)      // reading mode text size, in percent
     var geckoPrefsApplied by Pref("geckoPrefsApplied", "") // fingerprint of the engine preferences last written to the profile
     var profile by Pref("profile", 0)              // the browser profile in use (see Profiles)

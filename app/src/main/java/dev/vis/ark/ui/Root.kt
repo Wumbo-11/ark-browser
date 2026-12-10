@@ -244,7 +244,6 @@ fun ArkRoot(activity: MainActivity) {
     androidx.compose.material3.Surface(color = cs.surface, contentColor = cs.onSurface, modifier = Modifier.fillMaxSize()) {
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().imePadding()) {
-            if (!Browser.fullscreen && !MainActivity.inPip) Box(Modifier.fillMaxWidth().background(statusColor).windowInsetsTopHeight(WindowInsets.statusBars))
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val epoch = Browser.viewEpoch
                 val coverUp = switcher || screen != Screen.None

@@ -350,6 +350,7 @@ object Browser {
         val n = Tab(nextId++, t.private, t.url, initialTitle = t.title)
         n.desktop = t.desktop
         n.space = t.space
+        n.groupId = t.groupId
         n.state = (t.state ?: if (!t.private) parseState(SessionStore.readState(t.id)) else null)?.let { GeckoSession.SessionState(it) }
         n.stateDirty = n.state != null
         tabs.add((tabs.indexOf(t) + 1).coerceIn(0, tabs.size), n)
@@ -363,10 +364,11 @@ object Browser {
         if (idx < 0) return
         val wasCurrent = t === current
         tabs.removeAt(idx)
-        val title = t.title; val priv = t.private
+        val title = t.title; val priv = t.private; val gId = t.groupId
         Media.tabClosed(t); Listen.tabChanged(t)
         val entry = archive(t)
         t.session?.close(); t.session = null; t.port = null
+        if (gId != 0) dev.vis.ark.data.TabGroups.removeIfEmpty(gId)
         if (wasCurrent) {
             val parent = tabs.firstOrNull { it.id == t.parentId && it.private == priv }
             val sameKind = tabs.filter { it.private == priv }
@@ -375,6 +377,26 @@ object Browser {
         }
         save()
         if (undoable && entry != null) host?.snack("Closed ${title.ifBlank { entry.url }.take(32)}", "Undo") { reopen(entry, idx) }
+    }
+
+    fun closeGroup(groupId: Int, undoable: Boolean = true) {
+        val gone = tabs.filter { !it.private && it.groupId == groupId }
+        if (gone.isEmpty()) return
+        val entries = gone.mapNotNull { t ->
+            Media.tabClosed(t); Listen.tabChanged(t)
+            val c = archive(t)
+            t.session?.close(); t.session = null; t.port = null
+            tabs.remove(t)
+            c
+        }
+        dev.vis.ark.data.TabGroups.removeIfEmpty(groupId)
+        if (current !in tabs) select(tabs.lastOrNull { !it.private })
+        viewEpoch++
+        save()
+        if (undoable && entries.isNotEmpty()) host?.snack("Closed ${gone.size} tabs in group", "Undo") {
+            entries.forEach { reopen(it, select = false) }
+            select(tabs.lastOrNull { !it.private })
+        }
     }
 
     fun closeAll(private: Boolean, undoable: Boolean = true) {
@@ -460,6 +482,12 @@ object Browser {
     /** Re-applies the user agent to every open tab (after the Ark-in-user-agent setting changes). */
     fun applyUserAgent() {
         tabs.forEach { t -> t.session?.settings?.setUserAgentOverride(Engine.userAgent(t.desktop)) }
+    }
+
+    /** Pushes the auto-load next page toggle to every open tab's content script. */
+    fun applyAutoPager() {
+        val msg = JSONObject().put("type", "autopager").put("on", Prefs.autoNextPage)
+        tabs.forEach { it.send(msg) }
     }
 
     fun setZoom(t: Tab, z: Float) {
@@ -644,7 +672,7 @@ object Browser {
         val arr = JSONArray()
         for (t in tabs) {
             if (t.private || t.url.isBlank() || t.url == BLANK) continue
-            arr.put(JSONObject().put("id", t.id).put("url", t.url).put("title", t.title).put("desktop", t.desktop).put("used", t.lastUsed).put("icon", t.iconUrl ?: JSONObject.NULL).put("space", t.space))
+            arr.put(JSONObject().put("id", t.id).put("url", t.url).put("title", t.title).put("desktop", t.desktop).put("used", t.lastUsed).put("icon", t.iconUrl ?: JSONObject.NULL).put("space", t.space).put("group", t.groupId))
             // Only a tab whose state changed is written, and only its own file.
             if (t.stateDirty) { t.state?.let { SessionStore.writeState(t.id, it.toString()) }; t.stateDirty = false }
         }
@@ -704,6 +732,7 @@ object Browser {
                 t.lastUsed = j.optLong("used", now)
                 t.iconUrl = j.optString("icon").takeIf { it.startsWith("http") }
                 t.space = j.optInt("space")
+                t.groupId = j.optInt("group", 0)
                 list += t
                 keep += t.id
                 nextId = maxOf(nextId, t.id + 1)
@@ -964,6 +993,7 @@ object Browser {
                 val z = Prefs.zoomFor(t.host)
                 t.zoom = z
                 if (z != 1f) t.send(JSONObject().put("type", "zoom").put("value", z.toDouble()))
+                if (Prefs.autoNextPage) t.send(JSONObject().put("type", "autopager").put("on", true))
             }
         }, "ark")
     }

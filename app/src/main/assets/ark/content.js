@@ -344,8 +344,209 @@
       if (reader) closeReader(); else openReader(m);
     } else if (m.type === "pick") {
       if (picker) stopPicker(); else startPicker(m);
+    } else if (m.type === "autopager") {
+      setAutoPager(!!m.on);
     }
   });
+
+  // ---------------------------------------------------------------- auto-load next page (built-in pager)
+  let apOn = false;
+  let apBusy = false;
+  let apPage = 1;
+  let apNext = null;
+  let apContainer = null;
+  let apStatusEl = null;
+  const apLoaded = new Set([location.href.split("#")[0]]);
+  const AP_MAX_PAGES = 25;
+
+  const apSameOrigin = (u) => {
+    try {
+      const a = new URL(u, location.href);
+      return (a.protocol === "http:" || a.protocol === "https:") && a.origin === location.origin;
+    } catch (_) { return false; }
+  };
+
+  const apNormUrl = (u, base) => {
+    try { return new URL(u, base || location.href).href.split("#")[0]; } catch (_) { return ""; }
+  };
+
+  const apFindNextUrl = (doc, baseUrl) => {
+    const cleanBase = apNormUrl(baseUrl);
+    const valid = (href) => {
+      if (!href || /^(javascript:|mailto:|tel:|#)/i.test(href.trim())) return "";
+      const full = apNormUrl(href, baseUrl);
+      if (!full || full === cleanBase || apLoaded.has(full) || !apSameOrigin(full)) return "";
+      return full;
+    };
+
+    // 1. Standard rel="next"
+    const rel = doc.querySelector('link[rel="next"][href], a[rel~="next"][href]');
+    if (rel) { const u = valid(rel.getAttribute("href")); if (u) return u; }
+
+    // 2. Semantic next links by class / id / aria-label
+    const nextSel = [
+      'a.next[href]', 'a.next-page[href]', 'a.nextpostslink[href]', 'a.pagination-next[href]',
+      'a.pager-next[href]', 'a[aria-label*="next" i][href]', 'a[title*="next" i][href]',
+      '.pagination a.next[href]', '.nav-links a.next[href]', '.wp-pagenavi a.nextpostslink[href]',
+      'li.next > a[href]', 'li.pagination-next > a[href]'
+    ].join(",");
+    for (const a of doc.querySelectorAll(nextSel)) {
+      if (a.classList.contains("disabled") || a.getAttribute("aria-disabled") === "true") continue;
+      const u = valid(a.getAttribute("href"));
+      if (u) return u;
+    }
+
+    // 3. Text-based next link matching
+    const nextRe = /^(next|next\s*page|next\s*[›»→>]|selanjutnya|berikutnya|halaman\s*berikutnya|halaman\s*selanjutnya|lanjut|older\s*posts|more\s*posts|load\s*more|[›»→]|>>)$/i;
+    const links = [...doc.querySelectorAll("a[href]")].reverse();
+    for (const a of links) {
+      if (a.closest("header, nav.navbar, [role=banner]")) continue;
+      const txt = (a.textContent || "").replace(/\s+/g, " ").trim();
+      if (txt.length > 0 && txt.length <= 28 && nextRe.test(txt)) {
+        const u = valid(a.getAttribute("href"));
+        if (u) return u;
+      }
+    }
+
+    // 4. Numbered pagination: find active page number N and look for N+1
+    const pagerRoots = doc.querySelectorAll('.pagination, .pager, .nav-links, .wp-pagenavi, .page-numbers, [role="navigation"]');
+    for (const root of pagerRoots) {
+      const cur = root.querySelector('.current, .active, [aria-current="page"], span.page-numbers.current');
+      const curNum = cur ? parseInt((cur.textContent || "").trim(), 10) : NaN;
+      if (!Number.isNaN(curNum) && curNum > 0) {
+        const want = String(curNum + 1);
+        for (const a of root.querySelectorAll("a[href]")) {
+          if ((a.textContent || "").trim() === want) {
+            const u = valid(a.getAttribute("href"));
+            if (u) return u;
+          }
+        }
+      }
+    }
+    return null;
+  };
+
+  const apFindContainer = (doc) => {
+    const selectors = [
+      "main", "[role='main']", "#main", "#content", ".main-content", ".site-main",
+      ".posts", ".post-list", ".article-list", ".entry-list", ".listupd", ".releases",
+      ".search-results", "#search", "#rso", "article"
+    ];
+    for (const sel of selectors) {
+      const el = doc.querySelector(sel);
+      if (el && (el.innerText || el.textContent || "").trim().length > 200) return { el, sel };
+    }
+    return { el: doc.body, sel: "body" };
+  };
+
+  const apFixUrls = (root, baseUrl) => {
+    root.querySelectorAll("img").forEach((img) => {
+      const lazy = img.getAttribute("data-src") || img.getAttribute("data-lazy-src") || img.getAttribute("data-original");
+      if (lazy && (!img.getAttribute("src") || img.getAttribute("src").startsWith("data:"))) {
+        img.setAttribute("src", apNormUrl(lazy, baseUrl));
+      } else if (img.getAttribute("src")) {
+        try { img.setAttribute("src", new URL(img.getAttribute("src"), baseUrl).href); } catch (_) {}
+      }
+    });
+    root.querySelectorAll("a[href]").forEach((a) => {
+      const h = a.getAttribute("href");
+      if (h && !/^(javascript:|mailto:|tel:|#)/i.test(h)) {
+        try { a.setAttribute("href", new URL(h, baseUrl).href); } catch (_) {}
+      }
+    });
+  };
+
+  const apShowStatus = (text) => {
+    if (!text) { if (apStatusEl) { apStatusEl.remove(); apStatusEl = null; } return; }
+    if (!apStatusEl) {
+      apStatusEl = make("div", {
+        position: "fixed", left: "50%", bottom: "18px", transform: "translateX(-50%)",
+        background: "rgba(20,20,24,0.88)", color: "#fff", padding: "7px 14px",
+        "border-radius": "999px", "font-family": "system-ui,sans-serif", "font-size": "12px",
+        "z-index": TOP, "pointer-events": "none", "box-shadow": "0 2px 10px rgba(0,0,0,0.35)"
+      });
+      document.documentElement.appendChild(apStatusEl);
+    }
+    apStatusEl.textContent = text;
+  };
+
+  const apLoadNext = async () => {
+    if (!apOn || apBusy || apPage >= AP_MAX_PAGES) return;
+    if (!apNext) apNext = apFindNextUrl(document, location.href);
+    if (!apNext) return;
+    const url = apNext;
+    apNext = null;
+    apLoaded.add(url);
+    apBusy = true;
+    apShowStatus(`Loading page ${apPage + 1}…`);
+    try {
+      const res = await fetch(url, { credentials: "same-origin" });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
+      if (ct && !ct.includes("html")) throw new Error("Not HTML");
+      const html = await res.text();
+      const doc = new DOMParser().parseFromString(html, "text/html");
+
+      if (!apContainer) apContainer = apFindContainer(document);
+      let nextBox = apContainer.sel === "body" ? doc.body : doc.querySelector(apContainer.sel);
+      if (!nextBox) nextBox = apFindContainer(doc).el;
+
+      // Hide old pagination blocks inside the fetched chunk to keep stream clean
+      const frag = document.createDocumentFragment();
+      const sep = document.createElement("div");
+      sep.setAttribute("data-ark-pager", String(apPage + 1));
+      sep.style.cssText = "display:flex;align-items:center;gap:10px;margin:22px 0;padding:8px 14px;border-radius:12px;background:rgba(128,128,128,0.14);font:600 12px/1.2 system-ui,sans-serif;opacity:0.85;";
+      const link = document.createElement("a");
+      link.href = url;
+      link.textContent = `Page ${apPage + 1}`;
+      link.style.cssText = "color:inherit;text-decoration:none;";
+      sep.appendChild(link);
+      frag.appendChild(sep);
+
+      const wrapper = document.createElement("div");
+      wrapper.setAttribute("data-ark-page-body", String(apPage + 1));
+      for (const child of [...nextBox.children]) {
+        const tag = child.tagName;
+        if (tag === "SCRIPT" || tag === "STYLE" || tag === "HEADER" || tag === "FOOTER") continue;
+        wrapper.appendChild(document.importNode(child, true));
+      }
+      apFixUrls(wrapper, url);
+      frag.appendChild(wrapper);
+      apContainer.el.appendChild(frag);
+
+      apPage++;
+      apNext = apFindNextUrl(doc, url);
+    } catch (_) {
+      // Stop silently on fetch/CORS/parse errors
+    } finally {
+      apBusy = false;
+      apShowStatus(null);
+    }
+  };
+
+  let apScrollTimer = 0;
+  const apOnScroll = () => {
+    if (!apOn || apBusy) return;
+    if (apScrollTimer) return;
+    apScrollTimer = setTimeout(() => {
+      apScrollTimer = 0;
+      const remain = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
+      if (remain < Math.max(900, window.innerHeight * 1.5)) apLoadNext();
+    }, 180);
+  };
+
+  const setAutoPager = (on) => {
+    if (apOn === on) return;
+    apOn = on;
+    if (on) {
+      apNext = apFindNextUrl(document, location.href);
+      window.addEventListener("scroll", apOnScroll, { passive: true });
+      apOnScroll();
+    } else {
+      window.removeEventListener("scroll", apOnScroll);
+      apShowStatus(null);
+    }
+  };
 
   // ---------------------------------------------------------------- sign-in detection for fire mode
   //

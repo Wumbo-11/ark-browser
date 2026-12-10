@@ -73,6 +73,8 @@ class Tab(
     var onRecover: (() -> Unit)? = null
     /** The space this tab belongs to (0: none). */
     var space by mutableIntStateOf(0)
+    /** The Chrome-style tab group this tab belongs to (0: ungrouped). */
+    var groupId by mutableIntStateOf(0)
 
     /**
      * The page has reported a real address since its session was created. Until then Gecko's own empty first

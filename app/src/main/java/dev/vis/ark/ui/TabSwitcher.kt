@@ -77,10 +77,18 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
     var query by rememberSaveable { mutableStateOf("") }
     val needle = query.trim()
     dev.vis.ark.data.Spaces.load()
+    dev.vis.ark.data.TabGroups.load()
     var editing by remember { mutableStateOf<dev.vis.ark.data.Spaces.Space?>(null) }
     var creating by remember { mutableStateOf(false) }
     var moving by remember { mutableStateOf<Tab?>(null) }
+    var groupingTab by remember { mutableStateOf<Tab?>(null) }
+    var editingGroup by remember { mutableStateOf<dev.vis.ark.data.TabGroups.Group?>(null) }
+    var openGroupId by rememberSaveable { mutableStateOf<Int?>(null) }
+    val useGroups = dev.vis.ark.data.Prefs.tabGrouping && !privateMode
     val list = Browser.visibleTabs(privateMode).filter { !searching || needle.isEmpty() || it.title.contains(needle, true) || it.url.contains(needle, true) }
+    if (openGroupId != null && (!useGroups || dev.vis.ark.data.TabGroups.byId(openGroupId!!) == null || list.none { it.groupId == openGroupId })) {
+        openGroupId = null
+    }
 
     Box(
         Modifier
@@ -128,7 +136,46 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
             if (!privateMode) SpacesRow(onCreate = { creating = true }, onEdit = { editing = it })
 
             Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.Center) {
-                if (list.isEmpty()) {
+                val activeGroup = openGroupId?.let { dev.vis.ark.data.TabGroups.byId(it) }
+                if (activeGroup != null && useGroups && !searching) {
+                    val groupTabs = list.filter { it.groupId == activeGroup.id }
+                    val gColor = androidx.compose.ui.graphics.Color(activeGroup.color)
+                    Column(Modifier.fillMaxSize()) {
+                        Row(
+                            Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp)
+                                .clip(RoundedCornerShape(20.dp)).background(gColor.copy(alpha = 0.2f))
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            IconButton(onClick = { openGroupId = null }) { MIcon(Sym.ArrowBack, "Back to tabs") }
+                            Box(Modifier.size(12.dp).clip(CircleShape).background(gColor))
+                            Spacer(Modifier.width(10.dp))
+                            Text("${activeGroup.name} · ${groupTabs.size}", style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                            IconButton(onClick = { editingGroup = activeGroup }) { MIcon(Sym.Edit, "Edit group") }
+                            IconButton(onClick = {
+                                val nt = Browser.newTab("about:blank", private = false)
+                                nt.groupId = activeGroup.id
+                                Browser.save()
+                                onClose()
+                            }) { MIcon(Sym.Add, "New tab in group") }
+                        }
+                        LazyVerticalGrid(
+                            GridCells.Adaptive(160.dp), contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            items(groupTabs, key = { it.id }) { t ->
+                                TabCard(
+                                    t, compact = true,
+                                    onOpen = { Browser.select(t); onClose() },
+                                    onCloseTab = { Browser.close(t) },
+                                    onSpace = { moving = t },
+                                    onGroup = { groupingTab = t },
+                                )
+                            }
+                        }
+                    }
+                } else if (list.isEmpty()) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Box(
                             Modifier.size(140.dp).clip(MaterialShapes.Cookie9Sided.toShape()).background(cs.primaryContainer),
@@ -140,12 +187,51 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         Text(if (nothingFound) "Try a word from its title or address" else "Tap + to start browsing", color = cs.onSurfaceVariant)
                     }
                 } else if (grid || searching) {
-                    LazyVerticalGrid(
-                        GridCells.Adaptive(160.dp), contentPadding = PaddingValues(16.dp),
-                        horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
-                    ) {
-                        items(list, key = { it.id }) { t ->
-                            TabCard(t, compact = true, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) }, onSpace = { moving = t })
+                    if (useGroups && !searching) {
+                        val entries = buildList<Any> {
+                            val seen = HashSet<Int>()
+                            for (t in list) {
+                                val g = if (t.groupId != 0) dev.vis.ark.data.TabGroups.byId(t.groupId) else null
+                                if (g != null) {
+                                    if (seen.add(g.id)) add(g to list.filter { it.groupId == g.id })
+                                } else {
+                                    add(t)
+                                }
+                            }
+                        }
+                        LazyVerticalGrid(
+                            GridCells.Adaptive(160.dp), contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            items(entries, key = { item ->
+                                when (item) {
+                                    is Tab -> "t_${item.id}"
+                                    else -> "g_${((item as Pair<*, *>).first as dev.vis.ark.data.TabGroups.Group).id}"
+                                }
+                            }) { item ->
+                                if (item is Tab) {
+                                    TabCard(item, compact = true, onOpen = { Browser.select(item); onClose() }, onCloseTab = { Browser.close(item) }, onSpace = { moving = item }, onGroup = { groupingTab = item })
+                                } else {
+                                    @Suppress("UNCHECKED_CAST")
+                                    val pair = item as Pair<dev.vis.ark.data.TabGroups.Group, List<Tab>>
+                                    TabGroupCard(
+                                        group = pair.first,
+                                        tabs = pair.second,
+                                        onOpenGroup = { openGroupId = pair.first.id },
+                                        onEditGroup = { editingGroup = pair.first },
+                                        onCloseGroup = { Browser.closeGroup(pair.first.id) },
+                                    )
+                                }
+                            }
+                        }
+                    } else {
+                        LazyVerticalGrid(
+                            GridCells.Adaptive(160.dp), contentPadding = PaddingValues(16.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                        ) {
+                            items(list, key = { it.id }) { t ->
+                                TabCard(t, compact = true, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) }, onSpace = { moving = t }, onGroup = if (useGroups) {{ groupingTab = t }} else null)
+                            }
                         }
                     }
                 } else {
@@ -169,7 +255,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                             },
                             contentAlignment = Alignment.Center,
                         ) {
-                            TabCard(t, compact = false, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) }, onSpace = { moving = t })
+                            TabCard(t, compact = false, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) }, onSpace = { moving = t }, onGroup = if (useGroups) {{ groupingTab = t }} else null)
                         }
                     }
                 }
@@ -202,6 +288,8 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
     if (creating) SpaceDialog(null) { creating = false }
     editing?.let { sp -> SpaceDialog(sp) { editing = null } }
     moving?.let { t -> MoveToSpaceDialog(t) { moving = null } }
+    groupingTab?.let { t -> TabGroupDialog(t) { groupingTab = null } }
+    editingGroup?.let { g -> EditTabGroupDialog(g) { editingGroup = null } }
 }
 
 /** "All" plus each space, and + while there's room for another. Hold a space to edit it. */
@@ -312,8 +400,210 @@ private fun MoveToSpaceDialog(t: Tab, onDone: () -> Unit) {
     )
 }
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: () -> Unit, onSpace: () -> Unit = {}) {
+private fun TabGroupCard(
+    group: dev.vis.ark.data.TabGroups.Group,
+    tabs: List<Tab>,
+    onOpenGroup: () -> Unit,
+    onEditGroup: () -> Unit,
+    onCloseGroup: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val gColor = androidx.compose.ui.graphics.Color(group.color)
+    val hasActive = tabs.any { it.id == Browser.currentId }
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Row(Modifier.fillMaxWidth().padding(bottom = 0.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(14.dp).clip(CircleShape).background(gColor))
+            Spacer(Modifier.width(8.dp))
+            Text(
+                "${group.name} (${tabs.size})",
+                style = MaterialTheme.typography.labelLarge,
+                color = cs.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            IconButton(onClick = onCloseGroup, modifier = Modifier.size(48.dp)) {
+                MIcon(Sym.Close, "Close group", Modifier.size(20.dp), tint = cs.onSurfaceVariant)
+            }
+        }
+        val shape = RoundedCornerShape(rd(24.dp))
+        Surface(
+            shape = shape,
+            color = cs.surfaceContainerHigh,
+            border = androidx.compose.foundation.BorderStroke(if (hasActive) 3.dp else 1.5.dp, if (hasActive) cs.primary else gColor.copy(alpha = 0.7f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .aspectRatio(0.72f)
+                .clip(shape)
+                .combinedClickable(onClick = onOpenGroup, onLongClick = onEditGroup, onLongClickLabel = "Edit group"),
+        ) {
+            Column(Modifier.fillMaxSize().padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                val preview = tabs.take(4)
+                for (row in 0..1) {
+                    Row(Modifier.weight(1f).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        for (col in 0..1) {
+                            val idx = row * 2 + col
+                            val tab = preview.getOrNull(idx)
+                            Box(
+                                Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(12.dp)).background(cs.surfaceContainerHighest),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (tab != null) {
+                                    if (idx == 3 && tabs.size > 4) {
+                                        Text("+${tabs.size - 3}", style = MaterialTheme.typography.titleMedium, color = gColor)
+                                    } else {
+                                        var thumb by remember(tab.id) { mutableStateOf(dev.vis.ark.data.SessionStore.cachedThumb(tab.id)) }
+                                        androidx.compose.runtime.LaunchedEffect(tab.id, tab.thumbVersion) {
+                                            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { dev.vis.ark.data.SessionStore.loadThumb(tab.id) }?.let { thumb = it }
+                                        }
+                                        val shown = thumb
+                                        if (shown != null) Image(shown, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, alignment = Alignment.TopCenter)
+                                        else Favicon(tab.favicon, tab.host, 28.dp, container = cs.primaryContainer)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun TabGroupDialog(t: Tab, onDone: () -> Unit) {
+    var creating by remember { mutableStateOf(false) }
+    var name by remember { mutableStateOf("") }
+    var color by remember { mutableStateOf(dev.vis.ark.data.TabGroups.COLORS[dev.vis.ark.data.TabGroups.list.size % dev.vis.ark.data.TabGroups.COLORS.size]) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text(if (creating) "New tab group" else "Group tab") },
+        text = {
+            Column {
+                if (creating) {
+                    androidx.compose.material3.OutlinedTextField(
+                        name, { name = it.take(24) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+                        label = { Text("Group name") }, placeholder = { Text("Anime, Reading, Work…") },
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 14.dp)) {
+                        rowItems(dev.vis.ark.data.TabGroups.COLORS) { c ->
+                            Box(
+                                Modifier.size(34.dp).clip(if (c == color) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
+                                    .background(androidx.compose.ui.graphics.Color(c)).clickable { color = c },
+                                contentAlignment = Alignment.Center,
+                            ) { if (c == color) MIcon(Sym.Check, "Selected", Modifier.size(16.dp), tint = androidx.compose.ui.graphics.Color.White) }
+                        }
+                    }
+                } else {
+                    if (t.groupId != 0) {
+                        Row(
+                            Modifier.fillMaxWidth().clip(CircleShape).clickable {
+                                val old = t.groupId
+                                t.groupId = 0
+                                dev.vis.ark.data.TabGroups.removeIfEmpty(old)
+                                Browser.save()
+                                onDone()
+                            }.padding(horizontal = 8.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            MIcon(Sym.Close, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.error)
+                            Spacer(Modifier.width(12.dp))
+                            Text("Remove from group", color = MaterialTheme.colorScheme.error)
+                        }
+                    }
+                    dev.vis.ark.data.TabGroups.list.forEach { g ->
+                        val count = Browser.tabs.count { !it.private && it.groupId == g.id }
+                        Row(
+                            Modifier.fillMaxWidth().clip(CircleShape).clickable {
+                                val old = t.groupId
+                                t.groupId = g.id
+                                if (old != 0 && old != g.id) dev.vis.ark.data.TabGroups.removeIfEmpty(old)
+                                Browser.save()
+                                onDone()
+                            }.padding(horizontal = 8.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(Modifier.size(14.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(g.color)))
+                            Spacer(Modifier.width(12.dp))
+                            Text("${g.name} ($count)", Modifier.weight(1f))
+                            if (g.id == t.groupId) MIcon(Sym.Check, "Current")
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().clip(CircleShape).clickable { creating = true }.padding(horizontal = 8.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        MIcon(Sym.Add, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.width(12.dp))
+                        Text("Create new group", color = MaterialTheme.colorScheme.primary)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            if (creating) {
+                androidx.compose.material3.TextButton(onClick = {
+                    val old = t.groupId
+                    val g = dev.vis.ark.data.TabGroups.add(name.ifBlank { t.host.ifBlank { "Group" } }, color)
+                    t.groupId = g.id
+                    if (old != 0) dev.vis.ark.data.TabGroups.removeIfEmpty(old)
+                    Browser.save()
+                    onDone()
+                }) { Text("Create") }
+            } else {
+                androidx.compose.material3.TextButton(onClick = onDone) { Text("Close") }
+            }
+        },
+        dismissButton = if (creating) {
+            { androidx.compose.material3.TextButton(onClick = { creating = false }) { Text("Back") } }
+        } else null,
+    )
+}
+
+@Composable
+private fun EditTabGroupDialog(g: dev.vis.ark.data.TabGroups.Group, onDone: () -> Unit) {
+    var name by remember { mutableStateOf(g.name) }
+    var color by remember { mutableStateOf(g.color) }
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDone,
+        title = { Text("Edit tab group") },
+        text = {
+            Column {
+                androidx.compose.material3.OutlinedTextField(
+                    name, { name = it.take(24) }, singleLine = true, shape = RoundedCornerShape(16.dp),
+                    label = { Text("Name") }, modifier = Modifier.fillMaxWidth(),
+                )
+                androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 14.dp)) {
+                    rowItems(dev.vis.ark.data.TabGroups.COLORS) { c ->
+                        Box(
+                            Modifier.size(34.dp).clip(if (c == color) MaterialShapes.Cookie9Sided.toShape() else CircleShape)
+                                .background(androidx.compose.ui.graphics.Color(c)).clickable { color = c },
+                            contentAlignment = Alignment.Center,
+                        ) { if (c == color) MIcon(Sym.Check, "Selected", Modifier.size(16.dp), tint = androidx.compose.ui.graphics.Color.White) }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(enabled = name.isNotBlank(), onClick = {
+                dev.vis.ark.data.TabGroups.update(g.copy(name = name.trim(), color = color))
+                onDone()
+            }) { Text("Save") }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = { dev.vis.ark.data.TabGroups.ungroup(g.id); onDone() }) {
+                Text("Ungroup", color = MaterialTheme.colorScheme.error)
+            }
+        },
+    )
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: () -> Unit, onSpace: () -> Unit = {}, onGroup: (() -> Unit)? = null) {
     val cs = MaterialTheme.colorScheme
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -353,18 +643,30 @@ private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: ()
                     else Box(Modifier.size(12.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(sp.color)))
                 }
             }
+            if (!t.private && onGroup != null) {
+                val grp = dev.vis.ark.data.TabGroups.byId(t.groupId)
+                Box(
+                    Modifier.size(if (compact) 30.dp else 38.dp).clip(CircleShape).clickable(onClickLabel = "Group tab", onClick = onGroup),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (grp == null) MIcon(Sym.FolderOpen, "Group tab", Modifier.size(if (compact) 16.dp else 20.dp), tint = cs.onSurfaceVariant)
+                    else Box(Modifier.size(12.dp).clip(CircleShape).background(androidx.compose.ui.graphics.Color(grp.color)))
+                }
+            }
             // A sleeping tab: its page isn't loaded, it comes back when you open it.
             if (t.asleep) MIcon(Sym.Bedtime, "Asleep", Modifier.padding(horizontal = 4.dp).size(if (compact) 15.dp else 18.dp), tint = cs.onSurfaceVariant)
             if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(48.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
         }
         val shape = RoundedCornerShape(rd(if (compact) 24.dp else 40.dp))
         Surface(
-            onClick = onOpen, shape = shape, color = cs.surfaceContainerHigh,
+            shape = shape, color = cs.surfaceContainerHigh,
             border = if (t.id == Browser.currentId) androidx.compose.foundation.BorderStroke(3.dp, cs.primary) else null,
-            modifier = Modifier.fillMaxWidth().aspectRatio(if (compact) 0.72f else 0.6f).semantics {
-                contentDescription = "Open " + t.displayTitle
-                customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Close tab") { onCloseTab(); true })
-            },
+            modifier = Modifier.fillMaxWidth().aspectRatio(if (compact) 0.72f else 0.6f).clip(shape)
+                .combinedClickable(onClick = onOpen, onLongClick = onGroup, onLongClickLabel = "Group tab")
+                .semantics {
+                    contentDescription = "Open " + t.displayTitle
+                    customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Close tab") { onCloseTab(); true })
+                },
         ) {
             // Previews live on disk and are read in when a card comes into view; only a handful stay decoded.
             val version = t.thumbVersion

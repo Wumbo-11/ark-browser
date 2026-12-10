@@ -57,6 +57,7 @@ object Downloads {
         var uri: String? = uri
         var state by mutableStateOf(state)
         @Volatile var cancel = false
+        @Volatile var proc: Process? = null
         val progress: Float get() = if (total > 0) (written.toFloat() / total).coerceIn(0f, 1f) else -1f
         /** Only an http(s) address can be fetched again; a PDF of a page or a blob can't. */
         val resumable get() = url.startsWith("http") && profile == 0
@@ -134,13 +135,163 @@ object Downloads {
         return GeckoWebExecutor(Engine.runtime).fetch(req, if (private) GeckoWebExecutor.FETCH_FLAGS_PRIVATE else GeckoWebExecutor.FETCH_FLAGS_NONE)
     }
 
+    fun aria2Bin(ctx: Context): File? {
+        val f = File(ctx.applicationInfo.nativeLibraryDir, "libaria2next.so")
+        return if (f.exists() && f.canExecute()) f else null
+    }
+
+    private fun canUseAria2(ctx: Context, url: String): Boolean =
+        Prefs.aria2Enabled && (url.startsWith("http://") || url.startsWith("https://")) && aria2Bin(ctx) != null
+
     fun save(ctx: Context, r: WebResponse, private: Boolean, referrer: String? = null) {
         load()
         val body = r.body ?: run { Browser.host?.snack("Nothing to download"); return }
         val mime = header(r, "content-type")?.substringBefore(';')?.trim()?.takeIf { it.isNotBlank() } ?: "application/octet-stream"
         val name = fileName(r, mime)
         val total = header(r, "content-length")?.toLongOrNull() ?: -1L
-        start(ctx, Active(System.currentTimeMillis(), name, r.uri, mime, private, referrer, total, 0, null, State.Running), body, append = false)
+        val d = Active(System.currentTimeMillis(), name, r.uri, mime, private, referrer, total, 0, null, State.Running)
+        if (canUseAria2(ctx, r.uri)) {
+            thread(name = "close-gecko-body") { runCatching { body.close() } }
+            startAria2(ctx, d)
+        } else {
+            start(ctx, d, body, append = false)
+        }
+    }
+
+    private val aria2SizeRe = Regex("""(\d+(?:\.\d+)?)(TiB|GiB|MiB|KiB|B)/(\d+(?:\.\d+)?)(TiB|GiB|MiB|KiB|B)""")
+    private val aria2PctRe = Regex("""\((\d{1,3})%\)""")
+
+    private fun toBytes(num: Double, unit: String): Long = when (unit) {
+        "KiB" -> (num * 1024.0).toLong()
+        "MiB" -> (num * 1024.0 * 1024.0).toLong()
+        "GiB" -> (num * 1024.0 * 1024.0 * 1024.0).toLong()
+        "TiB" -> (num * 1024.0 * 1024.0 * 1024.0 * 1024.0).toLong()
+        else -> num.toLong()
+    }
+
+    private fun startAria2(ctx: Context, d: Active) {
+        val bin = aria2Bin(ctx) ?: return fallbackToGecko(ctx, d)
+        val threads = Prefs.aria2Threads.coerceIn(1, 32)
+        main.post {
+            d.state = State.Running
+            d.cancel = false
+            if (active[d.id] == null) {
+                active[d.id] = d
+                Browser.host?.snack("Downloading ${d.name} (${threads}x aria2)")
+            }
+            persistActive()
+        }
+        Notifier.ensureChannels(ctx)
+        thread(name = "aria2-${d.id}") {
+            val workDir = File(ctx.cacheDir, "aria2_${d.id}").apply { mkdirs() }
+            val outFile = File(workDir, d.name)
+            try {
+                val cmd = mutableListOf(
+                    bin.absolutePath,
+                    "--max-connection-per-server=$threads",
+                    "--split=$threads",
+                    "--min-split-size=1M",
+                    "--file-allocation=none",
+                    "--continue=true",
+                    "--allow-overwrite=true",
+                    "--auto-file-renaming=false",
+                    "--check-certificate=false",
+                    "--summary-interval=1",
+                    "--console-log-level=notice",
+                    "--dir=${workDir.absolutePath}",
+                    "--out=${d.name}",
+                    "--user-agent=${Engine.userAgent(false)}",
+                )
+                if (!d.referrer.isNullOrBlank() && d.referrer.startsWith("http")) {
+                    cmd += "--referer=${d.referrer}"
+                }
+                cmd += d.url
+
+                val proc = ProcessBuilder(cmd).redirectErrorStream(true).start()
+                d.proc = proc
+                var lastNotify = 0L
+                proc.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        if (d.cancel) break
+                        val m = aria2SizeRe.find(line)
+                        if (m != null) {
+                            val w = toBytes(m.groupValues[1].toDoubleOrNull() ?: 0.0, m.groupValues[2])
+                            val t = toBytes(m.groupValues[3].toDoubleOrNull() ?: 0.0, m.groupValues[4])
+                            if (t > 0) d.total = t
+                            if (w > 0) d.written = w
+                        } else {
+                            val pm = aria2PctRe.find(line)
+                            if (pm != null && d.total > 0) {
+                                val pct = pm.groupValues[1].toIntOrNull()?.coerceIn(0, 100) ?: 0
+                                d.written = (d.total * pct) / 100L
+                            }
+                        }
+                        val now = System.currentTimeMillis()
+                        if (now - lastNotify > 450) {
+                            lastNotify = now
+                            Notifier.progress(ctx, d.id, d.name, d.progress)
+                        }
+                    }
+                }
+                val code = proc.waitFor()
+                d.proc = null
+
+                if (d.cancel) {
+                    main.post { if (active[d.id] === d) { d.state = State.Paused; persistActive() } }
+                    Notifier.cancel(ctx, d.id)
+                    return@thread
+                }
+                if (code == 0 && outFile.exists() && outFile.length() > 0L) {
+                    val dest = target(ctx, d)
+                    val len = outFile.length()
+                    ctx.contentResolver.openOutputStream(dest, "wt")!!.use { o ->
+                        outFile.inputStream().use { it.copyTo(o, 128 * 1024) }
+                    }
+                    d.total = len
+                    d.written = len
+                    runCatching { workDir.deleteRecursively() }
+                    main.post { finish(ctx, d, notify = true) }
+                    return@thread
+                }
+                // Non-zero exit (e.g. auth/cookie required): fall back to Gecko's network stack seamlessly.
+                runCatching { workDir.deleteRecursively() }
+                fallbackToGecko(ctx, d)
+            } catch (_: Exception) {
+                d.proc = null
+                if (d.cancel) {
+                    main.post { if (active[d.id] === d) { d.state = State.Paused; persistActive() } }
+                    Notifier.cancel(ctx, d.id)
+                } else {
+                    runCatching { workDir.deleteRecursively() }
+                    fallbackToGecko(ctx, d)
+                }
+            }
+        }
+    }
+
+    private fun fallbackToGecko(ctx: Context, d: Active) {
+        if (d.cancel || active[d.id] !== d) return
+        request(d.url, d.referrer, d.private, 0).accept({ r ->
+            val body = r?.body
+            if (body == null || d.cancel || active[d.id] !== d) {
+                runCatching { body?.close() }
+                main.post {
+                    if (active[d.id] === d && !d.cancel) {
+                        d.state = State.Failed; persistActive()
+                        Browser.host?.snack("Download failed: ${d.name}")
+                    }
+                }
+                return@accept
+            }
+            start(ctx, d, body, append = false)
+        }, { e ->
+            main.post {
+                if (active[d.id] === d) {
+                    d.state = State.Failed; persistActive()
+                    Browser.host?.snack("Download failed: ${e?.message ?: d.name}")
+                }
+            }
+        })
     }
 
     fun saveStream(ctx: Context, body: java.io.InputStream, name: String, mime: String, total: Long, source: String, private: Boolean) {
@@ -233,7 +384,11 @@ object Downloads {
         }
     }
 
-    fun pause(d: Active) { d.cancel = true }
+    fun pause(d: Active) {
+        d.cancel = true
+        runCatching { d.proc?.destroy() }
+        d.proc = null
+    }
 
     /**
      * Carries on from the bytes already saved, asking the site for the rest (HTTP Range). A site that sends the
@@ -241,6 +396,10 @@ object Downloads {
      */
     fun resume(ctx: Context, d: Active) {
         if (!d.resumable || d.state == State.Running) return
+        if (canUseAria2(ctx, d.url) && File(ctx.cacheDir, "aria2_${d.id}").exists()) {
+            startAria2(ctx, d)
+            return
+        }
         d.state = State.Running
         d.cancel = false
         val from = if (d.uri != null) d.written else 0L
@@ -274,8 +433,11 @@ object Downloads {
     /** Stops a download and deletes what it had saved so far. */
     fun discard(ctx: Context, d: Active) {
         d.cancel = true
+        runCatching { d.proc?.destroy() }
+        d.proc = null
         active.remove(d.id); persistActive()
         Notifier.cancel(ctx, d.id)
+        thread { runCatching { File(ctx.cacheDir, "aria2_${d.id}").deleteRecursively() } }
         d.uri?.let { u -> thread { runCatching { ctx.contentResolver.delete(Uri.parse(u), null, null) } } }
     }
 

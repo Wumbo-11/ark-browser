@@ -327,10 +327,10 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
 
             item { SectionLabel("Tabs & speed") }
             item {
-                ChoiceGroup("Put idle tabs to sleep", listOf("5 min", "30 min", "2 hours", "Never"), Prefs.sleepAfter, index = 0, count = 4) { Prefs.sleepAfter = it; Browser.sleepCheck() }
+                ChoiceGroup("Put idle tabs to sleep", listOf("5 min", "30 min", "2 hours", "Never"), Prefs.sleepAfter, index = 0, count = 5) { Prefs.sleepAfter = it; Browser.sleepCheck() }
             }
             item {
-                SettingBlock("How sleeping works", 1, 4) {
+                SettingBlock("How sleeping works", 1, 5) {
                     Text(
                         "A sleeping tab keeps its place, history and scroll position but uses no memory or battery, and reloads when you open it. " +
                             "Tabs playing audio or video, on a call, private tabs and sites you keep awake never sleep. Ark also sleeps tabs when the phone runs short of memory.",
@@ -339,25 +339,52 @@ fun SettingsScreen(activity: MainActivity, onBack: () -> Unit, onOpen: (Screen) 
                 }
             }
             item {
-                ChoiceGroup("Close tabs you haven't used for", listOf("Never", "A day", "A week", "A month"), Prefs.closeAfter, index = 2, count = 4) { Prefs.closeAfter = it; Browser.sleepCheck() }
+                ChoiceGroup("Close tabs you haven't used for", listOf("Never", "A day", "A week", "A month"), Prefs.closeAfter, index = 2, count = 5) { Prefs.closeAfter = it; Browser.sleepCheck() }
             }
             item {
                 ToggleRow(
-                    "Connect ahead while typing", Prefs.preconnect, 3, 4,
+                    "Connect ahead while typing", Prefs.preconnect, 3, 5,
                     "Opens the connection to your search engine, and to a site whose address Ark recognises, before you press Go. Never in private tabs.",
                 ) { Prefs.preconnect = it }
             }
-
-            item { SectionLabel("Sites") }
-            item { ToggleRow("JavaScript", Prefs.javascript, 0, 5) { Prefs.javascript = it; apply() } }
-            item { ToggleRow("Always allow zoom", Prefs.forceZoom, 1, 5, "Pinch-zoom even when a site blocks it") { Prefs.forceZoom = it; apply() } }
-            item { ChoiceGroup("Autoplay", listOf("Allow", "No sound", "Block"), Prefs.autoplay, index = 2, count = 5) { Prefs.autoplay = it } }
-            item { ToggleRow("Desktop site by default", Prefs.desktopDefault, 3, 5) { Prefs.desktopDefault = it } }
             item {
                 ToggleRow(
-                    "Restore tabs on launch", Prefs.restoreTabs && !Prefs.forget, 4, 5,
+                    "Tab groups", Prefs.tabGrouping, 4, 5,
+                    "Group tabs into coloured folders in the tab switcher like Chrome (long-press or tap folder icon on any tab)",
+                ) { Prefs.tabGrouping = it }
+            }
+
+            item { SectionLabel("Sites") }
+            item { ToggleRow("JavaScript", Prefs.javascript, 0, 6) { Prefs.javascript = it; apply() } }
+            item { ToggleRow("Always allow zoom", Prefs.forceZoom, 1, 6, "Pinch-zoom even when a site blocks it") { Prefs.forceZoom = it; apply() } }
+            item { ChoiceGroup("Autoplay", listOf("Allow", "No sound", "Block"), Prefs.autoplay, index = 2, count = 6) { Prefs.autoplay = it } }
+            item { ToggleRow("Desktop site by default", Prefs.desktopDefault, 3, 6) { Prefs.desktopDefault = it } }
+            item {
+                ToggleRow(
+                    "Restore tabs on launch", Prefs.restoreTabs && !Prefs.forget, 4, 6,
                     if (Prefs.forget) "Off while Forget everything when closed is on" else null, enabled = !Prefs.forget,
                 ) { Prefs.restoreTabs = it }
+            }
+            item {
+                ToggleRow(
+                    "Auto-load next page", Prefs.autoNextPage, 5, 6,
+                    "Automatically loads and appends the next page as you scroll down",
+                ) { Prefs.autoNextPage = it; Browser.applyAutoPager() }
+            }
+
+            item { SectionLabel("Downloads (aria2-next)") }
+            val ariaRows = if (Prefs.aria2Enabled) 2 else 1
+            item {
+                ToggleRow(
+                    "Multi-thread download (aria2-next)", Prefs.aria2Enabled, 0, ariaRows,
+                    "Uses bundled aria2-next for faster HTTP/HTTPS downloads (falls back automatically if a site requires browser cookies)",
+                ) { Prefs.aria2Enabled = it }
+            }
+            if (Prefs.aria2Enabled) item {
+                val tIdx = when (Prefs.aria2Threads) { 8 -> 0; 32 -> 2; else -> 1 }
+                ChoiceGroup("Download threads", listOf("8", "16", "32"), tIdx, index = 1, count = ariaRows) {
+                    Prefs.aria2Threads = when (it) { 0 -> 8; 2 -> 32; else -> 16 }
+                }
             }
 
             item { SectionLabel("Your stuff") }
