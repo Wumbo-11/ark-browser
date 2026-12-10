@@ -150,12 +150,28 @@ object Downloads {
         val name = fileName(r, mime)
         val total = header(r, "content-length")?.toLongOrNull() ?: -1L
         val d = Active(System.currentTimeMillis(), name, r.uri, mime, private, referrer, total, 0, null, State.Running)
-        if (canUseAria2(ctx, r.uri)) {
+        // Skip aria2 for tiny files (< 256 KB) where single-stream Gecko is already instant.
+        val tiny = total in 1L..(256L * 1024L)
+        if (!tiny && canUseAria2(ctx, r.uri)) {
             thread(name = "close-gecko-body") { runCatching { body.close() } }
             startAria2(ctx, d)
         } else {
             start(ctx, d, body, append = false)
         }
+    }
+
+    private fun isHtmlFile(f: File): Boolean {
+        if (!f.exists() || f.length() == 0L) return false
+        return runCatching {
+            val head = ByteArray(512)
+            val n = f.inputStream().use { it.read(head) }
+            if (n <= 0) false
+            else {
+                val s = String(head, 0, n, Charsets.UTF_8).trimStart().lowercase()
+                s.startsWith("<!doctype html") || s.startsWith("<html") || s.startsWith("<?xml") ||
+                    s.contains("<title>just a moment") || s.contains("cf-browser-verification")
+            }
+        }.getOrDefault(false)
     }
 
     private val aria2SizeRe = Regex("""(\d+(?:\.\d+)?)(TiB|GiB|MiB|KiB|B)/(\d+(?:\.\d+)?)(TiB|GiB|MiB|KiB|B)""")
@@ -183,9 +199,11 @@ object Downloads {
         }
         Notifier.ensureChannels(ctx)
         thread(name = "aria2-${d.id}") {
+            val expectedTotal = d.total
             val workDir = File(ctx.cacheDir, "aria2_${d.id}").apply { mkdirs() }
             val outFile = File(workDir, d.name)
             try {
+                val cookie = if (!d.private) Fire.cookiesForUrl(d.url) else ""
                 val cmd = mutableListOf(
                     bin.absolutePath,
                     "--max-connection-per-server=$threads",
@@ -196,12 +214,20 @@ object Downloads {
                     "--allow-overwrite=true",
                     "--auto-file-renaming=false",
                     "--check-certificate=false",
+                    "--max-tries=3",
+                    "--retry-wait=1",
+                    "--connect-timeout=15",
+                    "--timeout=30",
                     "--summary-interval=1",
                     "--console-log-level=notice",
                     "--dir=${workDir.absolutePath}",
                     "--out=${d.name}",
                     "--user-agent=${Engine.userAgent(false)}",
+                    "--header=Accept: */*",
                 )
+                if (cookie.isNotBlank()) {
+                    cmd += "--header=Cookie: $cookie"
+                }
                 if (!d.referrer.isNullOrBlank() && d.referrer.startsWith("http")) {
                     cmd += "--referer=${d.referrer}"
                 }
@@ -241,19 +267,23 @@ object Downloads {
                     Notifier.cancel(ctx, d.id)
                     return@thread
                 }
-                if (code == 0 && outFile.exists() && outFile.length() > 0L) {
+                val actualLen = if (outFile.exists()) outFile.length() else 0L
+                val sizeMismatch = expectedTotal > 1024L && actualLen < (expectedTotal * 95L / 100L)
+                val looksLikeHtml = !d.mime.contains("html", true) && !d.name.endsWith(".html", true) && !d.name.endsWith(".htm", true) && isHtmlFile(outFile)
+                if (code == 0 && actualLen > 0L && !sizeMismatch && !looksLikeHtml) {
                     val dest = target(ctx, d)
-                    val len = outFile.length()
                     ctx.contentResolver.openOutputStream(dest, "wt")!!.use { o ->
                         outFile.inputStream().use { it.copyTo(o, 128 * 1024) }
                     }
-                    d.total = len
-                    d.written = len
+                    d.total = actualLen
+                    d.written = actualLen
                     runCatching { workDir.deleteRecursively() }
                     main.post { finish(ctx, d, notify = true) }
                     return@thread
                 }
-                // Non-zero exit (e.g. auth/cookie required): fall back to Gecko's network stack seamlessly.
+                // Failed, Cloudflare HTML challenge, or truncated size: fall back cleanly to GeckoView's own network stack.
+                d.written = 0
+                d.total = expectedTotal
                 runCatching { workDir.deleteRecursively() }
                 fallbackToGecko(ctx, d)
             } catch (_: Exception) {

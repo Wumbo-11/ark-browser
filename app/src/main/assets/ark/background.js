@@ -83,6 +83,15 @@
     port.onMessage.addListener(async (m) => {
       if (!m) return;
       if (m.type === "curtain") { curtain(m.rules); return; }
+      if (m.type === "cookiesForUrl" && m.url) {
+        let cookie = "";
+        try {
+          const list = await browser.cookies.getAll({ url: m.url });
+          cookie = list.map(c => `${c.name}=${c.value}`).join("; ");
+        } catch (e) {}
+        port.postMessage({ type: "cookiesForUrl", reqId: m.reqId, cookie });
+        return;
+      }
       if (m.type !== "cookieSites") return;
       const sites = new Set();
       const add = (d) => { if (d) sites.add(String(d).replace(/^\./, "").replace(/^https?:\/\//, "").replace(/[:/].*$/, "")); };

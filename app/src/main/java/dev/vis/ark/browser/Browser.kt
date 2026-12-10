@@ -379,6 +379,31 @@ object Browser {
         if (undoable && entry != null) host?.snack("Closed ${title.ifBlank { entry.url }.take(32)}", "Undo") { reopen(entry, idx) }
     }
 
+    fun moveTab(from: Tab, to: Tab) {
+        val i = tabs.indexOf(from)
+        val j = tabs.indexOf(to)
+        if (i < 0 || j < 0 || i == j) return
+        tabs.removeAt(i)
+        tabs.add(j, from)
+        save()
+    }
+
+    /** Chrome-style drag-and-drop grouping: drops [dragged] onto [target], creating or joining a group. */
+    fun groupTabs(dragged: Tab, target: Tab) {
+        if (dragged === target || dragged.private || target.private) return
+        val oldGroup = dragged.groupId
+        if (target.groupId != 0 && dev.vis.ark.data.TabGroups.byId(target.groupId) != null) {
+            dragged.groupId = target.groupId
+        } else {
+            val baseName = target.host.substringBefore('.').replaceFirstChar { it.uppercase() }.ifBlank { "Group" }
+            val g = dev.vis.ark.data.TabGroups.add(baseName)
+            target.groupId = g.id
+            dragged.groupId = g.id
+        }
+        if (oldGroup != 0 && oldGroup != dragged.groupId) dev.vis.ark.data.TabGroups.removeIfEmpty(oldGroup)
+        save()
+    }
+
     fun closeGroup(groupId: Int, undoable: Boolean = true) {
         val gone = tabs.filter { !it.private && it.groupId == groupId }
         if (gone.isEmpty()) return

@@ -526,22 +526,20 @@
 
   let apScrollTimer = 0;
   const apOnScroll = () => {
-    if (!apOn || apBusy) return;
+    if (!apOn || apBusy || window.scrollY < 180) return;
     if (apScrollTimer) return;
     apScrollTimer = setTimeout(() => {
       apScrollTimer = 0;
       const remain = document.documentElement.scrollHeight - (window.scrollY + window.innerHeight);
-      if (remain < Math.max(900, window.innerHeight * 1.5)) apLoadNext();
-    }, 180);
+      if (remain < Math.max(800, window.innerHeight * 1.4)) apLoadNext();
+    }, 220);
   };
 
   const setAutoPager = (on) => {
     if (apOn === on) return;
     apOn = on;
     if (on) {
-      apNext = apFindNextUrl(document, location.href);
       window.addEventListener("scroll", apOnScroll, { passive: true });
-      apOnScroll();
     } else {
       window.removeEventListener("scroll", apOnScroll);
       apShowStatus(null);

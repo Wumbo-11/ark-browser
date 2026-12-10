@@ -6,7 +6,15 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -199,6 +207,12 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                                 }
                             }
                         }
+                        val itemBounds = remember { androidx.compose.runtime.mutableStateMapOf<String, Rect>() }
+                        var draggingTabId by remember { mutableStateOf<Long?>(null) }
+                        var dragOffset by remember { mutableStateOf(Offset.Zero) }
+                        var hoverKey by remember { mutableStateOf<String?>(null) }
+                        val haptic = LocalHapticFeedback.current
+
                         LazyVerticalGrid(
                             GridCells.Adaptive(160.dp), contentPadding = PaddingValues(16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
@@ -211,17 +225,103 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                                 }
                             }) { item ->
                                 if (item is Tab) {
-                                    TabCard(item, compact = true, onOpen = { Browser.select(item); onClose() }, onCloseTab = { Browser.close(item) }, onSpace = { moving = item }, onGroup = { groupingTab = item })
+                                    val key = "t_${item.id}"
+                                    val isDragging = draggingTabId == item.id
+                                    val isHover = hoverKey == key
+                                    Box(
+                                        Modifier
+                                            .zIndex(if (isDragging) 20f else if (isHover) 5f else 0f)
+                                            .onGloballyPositioned { coords ->
+                                                if (!isDragging) itemBounds[key] = coords.boundsInRoot()
+                                            }
+                                            .graphicsLayer {
+                                                if (isDragging) {
+                                                    translationX = dragOffset.x
+                                                    translationY = dragOffset.y
+                                                    scaleX = 1.05f
+                                                    scaleY = 1.05f
+                                                    alpha = 0.92f
+                                                } else if (isHover) {
+                                                    scaleX = 1.04f
+                                                    scaleY = 1.04f
+                                                }
+                                            }
+                                    ) {
+                                        TabCard(
+                                            item, compact = true,
+                                            onOpen = { Browser.select(item); onClose() },
+                                            onCloseTab = { Browser.close(item) },
+                                            onSpace = { moving = item },
+                                            onGroup = { groupingTab = item },
+                                            isDropTarget = isHover,
+                                            onDragStart = {
+                                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                draggingTabId = item.id
+                                                dragOffset = Offset.Zero
+                                                hoverKey = null
+                                            },
+                                            onDragDelta = { delta ->
+                                                dragOffset += delta
+                                                val origin = itemBounds[key]
+                                                if (origin != null) {
+                                                    val center = origin.center + dragOffset
+                                                    hoverKey = itemBounds.entries.firstOrNull { (k, rect) ->
+                                                        k != key && rect.contains(center)
+                                                    }?.key
+                                                }
+                                            },
+                                            onDragEnd = {
+                                                val target = hoverKey
+                                                if (target != null) {
+                                                    if (target.startsWith("t_")) {
+                                                        val targetId = target.removePrefix("t_").toLongOrNull()
+                                                        val targetTab = list.firstOrNull { it.id == targetId }
+                                                        if (targetTab != null && targetTab.id != item.id) {
+                                                            Browser.groupTabs(item, targetTab)
+                                                        }
+                                                    } else if (target.startsWith("g_")) {
+                                                        val gid = target.removePrefix("g_").toIntOrNull()
+                                                        if (gid != null && dev.vis.ark.data.TabGroups.byId(gid) != null) {
+                                                            val old = item.groupId
+                                                            item.groupId = gid
+                                                            if (old != 0 && old != gid) dev.vis.ark.data.TabGroups.removeIfEmpty(old)
+                                                            Browser.save()
+                                                        }
+                                                    }
+                                                }
+                                                draggingTabId = null
+                                                dragOffset = Offset.Zero
+                                                hoverKey = null
+                                            },
+                                            onDragCancel = {
+                                                draggingTabId = null
+                                                dragOffset = Offset.Zero
+                                                hoverKey = null
+                                            },
+                                        )
+                                    }
                                 } else {
                                     @Suppress("UNCHECKED_CAST")
                                     val pair = item as Pair<dev.vis.ark.data.TabGroups.Group, List<Tab>>
-                                    TabGroupCard(
-                                        group = pair.first,
-                                        tabs = pair.second,
-                                        onOpenGroup = { openGroupId = pair.first.id },
-                                        onEditGroup = { editingGroup = pair.first },
-                                        onCloseGroup = { Browser.closeGroup(pair.first.id) },
-                                    )
+                                    val key = "g_${pair.first.id}"
+                                    val isHover = hoverKey == key
+                                    Box(
+                                        Modifier
+                                            .zIndex(if (isHover) 5f else 0f)
+                                            .onGloballyPositioned { coords -> itemBounds[key] = coords.boundsInRoot() }
+                                            .graphicsLayer {
+                                                if (isHover) { scaleX = 1.04f; scaleY = 1.04f }
+                                            }
+                                    ) {
+                                        TabGroupCard(
+                                            group = pair.first,
+                                            tabs = pair.second,
+                                            isDropTarget = isHover,
+                                            onOpenGroup = { openGroupId = pair.first.id },
+                                            onEditGroup = { editingGroup = pair.first },
+                                            onCloseGroup = { Browser.closeGroup(pair.first.id) },
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -407,6 +507,7 @@ private fun MoveToSpaceDialog(t: Tab, onDone: () -> Unit) {
 private fun TabGroupCard(
     group: dev.vis.ark.data.TabGroups.Group,
     tabs: List<Tab>,
+    isDropTarget: Boolean = false,
     onOpenGroup: () -> Unit,
     onEditGroup: () -> Unit,
     onCloseGroup: () -> Unit,
@@ -434,7 +535,10 @@ private fun TabGroupCard(
         Surface(
             shape = shape,
             color = cs.surfaceContainerHigh,
-            border = androidx.compose.foundation.BorderStroke(if (hasActive) 3.dp else 1.5.dp, if (hasActive) cs.primary else gColor.copy(alpha = 0.7f)),
+            border = androidx.compose.foundation.BorderStroke(
+                if (isDropTarget || hasActive) 3.5.dp else 1.5.dp,
+                if (isDropTarget) cs.primary else if (hasActive) cs.primary else gColor.copy(alpha = 0.7f),
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(0.72f)
@@ -605,12 +709,24 @@ private fun EditTabGroupDialog(g: dev.vis.ark.data.TabGroups.Group, onDone: () -
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
-private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: () -> Unit, onSpace: () -> Unit = {}, onGroup: (() -> Unit)? = null) {
+private fun TabCard(
+    t: Tab,
+    compact: Boolean,
+    onOpen: () -> Unit,
+    onCloseTab: () -> Unit,
+    onSpace: () -> Unit = {},
+    onGroup: (() -> Unit)? = null,
+    isDropTarget: Boolean = false,
+    onDragStart: (() -> Unit)? = null,
+    onDragDelta: ((Offset) -> Unit)? = null,
+    onDragEnd: (() -> Unit)? = null,
+    onDragCancel: (() -> Unit)? = null,
+) {
     val cs = MaterialTheme.colorScheme
     val drag = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
     val motion = MaterialTheme.motionScheme
-    Column(
+    val swipeCloseModifier = if (!compact) {
         Modifier
             .offset { IntOffset(0, drag.value.roundToInt()) }
             .graphicsLayer { alpha = 1f - (-drag.value / 900f).coerceIn(0f, 0.8f) }
@@ -623,7 +739,10 @@ private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: ()
                         }
                     },
                 ) { change, dy -> change.consume(); scope.launch { drag.snapTo((drag.value + dy).coerceAtMost(40f)) } }
-            },
+            }
+    } else Modifier
+    Column(
+        swipeCloseModifier,
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Row(Modifier.fillMaxWidth().padding(bottom = if (compact) 0.dp else 12.dp, start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -660,11 +779,32 @@ private fun TabCard(t: Tab, compact: Boolean, onOpen: () -> Unit, onCloseTab: ()
             if (compact) IconButton(onClick = onCloseTab, modifier = Modifier.size(48.dp)) { MIcon(Sym.Close, "Close tab", Modifier.size(20.dp), tint = cs.onSurfaceVariant) }
         }
         val shape = RoundedCornerShape(rd(if (compact) 24.dp else 40.dp))
+        val interactionModifier = if (onDragStart != null && onDragDelta != null && onDragEnd != null) {
+            Modifier
+                .clickable(onClick = onOpen)
+                .pointerInput(t.id) {
+                    detectDragGesturesAfterLongPress(
+                        onDragStart = { onDragStart() },
+                        onDragEnd = { onDragEnd() },
+                        onDragCancel = { (onDragCancel ?: onDragEnd)() },
+                        onDrag = { change, amount ->
+                            change.consume()
+                            onDragDelta(amount)
+                        },
+                    )
+                }
+        } else {
+            Modifier.combinedClickable(onClick = onOpen, onLongClick = onGroup, onLongClickLabel = "Group tab")
+        }
         Surface(
             shape = shape, color = cs.surfaceContainerHigh,
-            border = if (t.id == Browser.currentId) androidx.compose.foundation.BorderStroke(3.dp, cs.primary) else null,
+            border = when {
+                isDropTarget -> androidx.compose.foundation.BorderStroke(3.5.dp, cs.primary)
+                t.id == Browser.currentId -> androidx.compose.foundation.BorderStroke(3.dp, cs.primary)
+                else -> null
+            },
             modifier = Modifier.fillMaxWidth().aspectRatio(if (compact) 0.72f else 0.6f).clip(shape)
-                .combinedClickable(onClick = onOpen, onLongClick = onGroup, onLongClickLabel = "Group tab")
+                .then(interactionModifier)
                 .semantics {
                     contentDescription = "Open " + t.displayTitle
                     customActions = listOf(androidx.compose.ui.semantics.CustomAccessibilityAction("Close tab") { onCloseTab(); true })

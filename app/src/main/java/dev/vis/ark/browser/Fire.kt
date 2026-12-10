@@ -114,6 +114,8 @@ object Fire {
 
     private var bgPort: WebExtension.Port? = null
     private val wantSites = mutableListOf<(Set<String>) -> Unit>()
+    private val cookieReqs = java.util.concurrent.ConcurrentHashMap<Long, (String) -> Unit>()
+    private val nextCookieReqId = java.util.concurrent.atomic.AtomicLong(1)
 
     val background = object : WebExtension.MessageDelegate {
         override fun onConnect(port: WebExtension.Port) {
@@ -121,12 +123,19 @@ object Fire {
             port.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
                     val o = message as? JSONObject ?: return
-                    if (o.optString("type") != "cookieSites") return
-                    val arr = o.optJSONArray("sites")
-                    val set = HashSet<String>()
-                    if (arr != null) for (i in 0 until arr.length()) arr.optString(i).trim('.').takeIf { it.isNotBlank() }?.let { set += it }
-                    val cbs = wantSites.toList(); wantSites.clear()
-                    cbs.forEach { it(set) }
+                    when (o.optString("type")) {
+                        "cookieSites" -> {
+                            val arr = o.optJSONArray("sites")
+                            val set = HashSet<String>()
+                            if (arr != null) for (i in 0 until arr.length()) arr.optString(i).trim('.').takeIf { it.isNotBlank() }?.let { set += it }
+                            val cbs = wantSites.toList(); wantSites.clear()
+                            cbs.forEach { it(set) }
+                        }
+                        "cookiesForUrl" -> {
+                            val id = o.optLong("reqId", -1L)
+                            cookieReqs.remove(id)?.invoke(o.optString("cookie", ""))
+                        }
+                    }
                 }
 
                 override fun onDisconnect(port: WebExtension.Port) { if (bgPort === port) bgPort = null }
@@ -134,6 +143,20 @@ object Fire {
             if (wantSites.isNotEmpty()) ask(port)
             Engine.pushCurtain()
         }
+    }
+
+    /** Blocking helper (call off the main thread): gets the Cookie header for [url] from GeckoView. */
+    fun cookiesForUrl(url: String, timeoutMs: Long = 1500): String {
+        val p = bgPort ?: return ""
+        val id = nextCookieReqId.getAndIncrement()
+        val latch = java.util.concurrent.CountDownLatch(1)
+        var result = ""
+        cookieReqs[id] = { c -> result = c; latch.countDown() }
+        val sent = runCatching { p.postMessage(JSONObject().put("type", "cookiesForUrl").put("reqId", id).put("url", url)) }.isSuccess
+        if (!sent) { cookieReqs.remove(id); return "" }
+        runCatching { latch.await(timeoutMs, java.util.concurrent.TimeUnit.MILLISECONDS) }
+        cookieReqs.remove(id)
+        return result
     }
 
     /** Sends [msg] to the helper extension's background page; false if it hasn't connected yet. */
