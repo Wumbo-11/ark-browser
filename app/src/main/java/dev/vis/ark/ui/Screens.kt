@@ -1075,16 +1075,21 @@ fun DownloadsScreen(activity: MainActivity, onBack: () -> Unit) {
                                         style = MaterialTheme.typography.bodySmall, color = if (d.state == Downloads.State.Failed) cs.error else cs.onSurfaceVariant,
                                     )
                                     if (d.state == Downloads.State.Running) {
-                                        val isAria = d.engine == "aria2"
+                                        val isFast = d.engine == "IDM" || d.engine == "aria2"
+                                        val label = when (d.engine) {
+                                            "IDM" -> "Multi-thread (${d.connections.takeIf { it > 0 }?.let { "${it}x" } ?: "connecting"})"
+                                            "aria2" -> "aria2 (${d.connections.takeIf { it > 0 }?.let { "${it}x" } ?: "connecting"})"
+                                            else -> d.engine
+                                        }
                                         val meta = buildList {
-                                            add(if (isAria) "aria2 (${d.connections.takeIf { it > 0 }?.let { "${it}x" } ?: "connecting"})" else d.engine)
+                                            add(label)
                                             if (d.speed.isNotBlank()) add(d.speed)
                                             if (d.eta.isNotBlank()) add("ETA ${d.eta}")
                                         }.joinToString(" · ")
                                         Text(
                                             meta,
                                             style = MaterialTheme.typography.labelSmall,
-                                            color = if (isAria) cs.primary else cs.onSurfaceVariant,
+                                            color = if (isFast) cs.primary else cs.onSurfaceVariant,
                                         )
                                     }
                                 }
@@ -1094,8 +1099,27 @@ fun DownloadsScreen(activity: MainActivity, onBack: () -> Unit) {
                                 IconButton(onClick = { Downloads.discard(activity, d) }) { MIcon(Sym.Close, "Cancel and delete") }
                             }
                             Spacer(Modifier.height(8.dp))
-                            if (d.state == Downloads.State.Running && d.progress < 0) LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(end = 12.dp))
-                            else androidx.compose.material3.LinearProgressIndicator(progress = { d.progress.coerceAtLeast(0f) }, modifier = Modifier.fillMaxWidth().padding(end = 12.dp))
+                            if (d.state == Downloads.State.Running && d.segments.isNotEmpty()) {
+                                // IDM-style parallel segment bars: each chunk fills simultaneously
+                                Row(
+                                    Modifier.fillMaxWidth().padding(end = 12.dp).height(6.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                ) {
+                                    d.segments.forEach { seg ->
+                                        Box(
+                                            Modifier.weight(1f).fillMaxSize().clip(RoundedCornerShape(3.dp)).background(cs.surfaceContainerHighest),
+                                        ) {
+                                            Box(
+                                                Modifier.fillMaxWidth(seg.coerceIn(0f, 1f)).fillMaxSize().background(cs.primary),
+                                            )
+                                        }
+                                    }
+                                }
+                            } else if (d.state == Downloads.State.Running && d.progress < 0) {
+                                LinearWavyProgressIndicator(Modifier.fillMaxWidth().padding(end = 12.dp))
+                            } else {
+                                androidx.compose.material3.LinearProgressIndicator(progress = { d.progress.coerceAtLeast(0f) }, modifier = Modifier.fillMaxWidth().padding(end = 12.dp))
+                            }
                         }
                     }
                 }

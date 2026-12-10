@@ -61,8 +61,11 @@ object Downloads {
         var speed by mutableStateOf("")
         var connections by mutableIntStateOf(0)
         var eta by mutableStateOf("")
+        /** Per-segment progress (0f..1f) for IDM-style parallel multi-thread downloads. */
+        val segments = mutableStateListOf<Float>()
         @Volatile var cancel = false
         @Volatile var proc: Process? = null
+        @Volatile var pool: java.util.concurrent.ExecutorService? = null
         val progress: Float get() = if (total > 0) (written.toFloat() / total).coerceIn(0f, 1f) else -1f
         /** Only an http(s) address can be fetched again; a PDF of a page or a blob can't. */
         val resumable get() = url.startsWith("http") && profile == 0
@@ -155,13 +158,264 @@ object Downloads {
         val name = fileName(r, mime)
         val total = header(r, "content-length")?.toLongOrNull() ?: -1L
         val d = Active(System.currentTimeMillis(), name, r.uri, mime, private, referrer, total, 0, null, State.Running)
-        // Skip aria2 for tiny files (< 256 KB) where single-stream Gecko is already instant.
+        // Skip multi-thread for tiny files (< 256 KB) where single-stream Gecko is already instant.
         val tiny = total in 1L..(256L * 1024L)
-        if (!tiny && canUseAria2(ctx, r.uri)) {
+        val isHttp = r.uri.startsWith("http://") || r.uri.startsWith("https://")
+        if (!tiny && Prefs.aria2Enabled && isHttp) {
             thread(name = "close-gecko-body") { runCatching { body.close() } }
-            startAria2(ctx, d)
+            startMultiThread(ctx, d)
         } else {
             start(ctx, d, body, append = false)
+        }
+    }
+
+    /**
+     * IDM-style native HTTP Range multi-thread downloader: splits the file into N equal segments and
+     * downloads all N connections simultaneously from second 0. Falls back to aria2-next or GeckoView
+     * if the server doesn't support HTTP Range requests.
+     */
+    private fun startMultiThread(ctx: Context, d: Active) {
+        val wantThreads = Prefs.aria2Threads.coerceIn(2, 32)
+        main.post {
+            d.state = State.Running
+            d.engine = "IDM"
+            d.speed = ""
+            d.connections = 0
+            d.eta = ""
+            d.segments.clear()
+            d.cancel = false
+            if (active[d.id] == null) {
+                active[d.id] = d
+                Browser.host?.snack("Downloading ${d.name} (${wantThreads}x multi-thread)")
+            }
+            persistActive()
+        }
+        Notifier.ensureChannels(ctx)
+        thread(name = "idm-${d.id}") {
+            val expectedTotal = d.total
+            val workDir = File(ctx.cacheDir, "idm_${d.id}").apply { mkdirs() }
+            val outFile = File(workDir, d.name)
+            try {
+                val cookie = if (!d.private) Fire.cookiesForUrl(d.url) else ""
+                val ua = Engine.userAgent(false)
+
+                // 1. Probe with Range: bytes=0-0 to verify 206 Partial Content and get exact total size & final URL.
+                var finalUrl = d.url
+                var total = expectedTotal
+                var supportsRange = false
+                run {
+                    var conn: java.net.HttpURLConnection? = null
+                    try {
+                        conn = (java.net.URL(finalUrl).openConnection() as java.net.HttpURLConnection).apply {
+                            instanceFollowRedirects = true
+                            connectTimeout = 15_000
+                            readTimeout = 15_000
+                            setRequestProperty("User-Agent", ua)
+                            setRequestProperty("Accept", "*/*")
+                            setRequestProperty("Accept-Encoding", "identity")
+                            setRequestProperty("Range", "bytes=0-0")
+                            if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
+                            if (!d.referrer.isNullOrBlank() && d.referrer.startsWith("http")) setRequestProperty("Referer", d.referrer)
+                        }
+                        val code = conn.responseCode
+                        finalUrl = conn.url.toString()
+                        val ct = conn.contentType ?: ""
+                        val cr = conn.getHeaderField("Content-Range")
+                        if (code == 206 && cr != null) {
+                            val parsedTotal = cr.substringAfter('/', "").toLongOrNull() ?: -1L
+                            if (parsedTotal > 0L) total = parsedTotal
+                            val htmlTrap = !d.mime.contains("html", true) && ct.contains("text/html", true)
+                            supportsRange = !htmlTrap && total >= 512L * 1024L
+                        }
+                        runCatching { conn.inputStream?.close() }
+                    } finally {
+                        conn?.disconnect()
+                    }
+                }
+
+                if (d.cancel) {
+                    runCatching { workDir.deleteRecursively() }
+                    main.post { if (active[d.id] === d) { d.state = State.Paused; persistActive() } }
+                    Notifier.cancel(ctx, d.id)
+                    return@thread
+                }
+
+                if (!supportsRange || total <= 0L) {
+                    runCatching { workDir.deleteRecursively() }
+                    if (canUseAria2(ctx, d.url)) startAria2(ctx, d) else fallbackToGecko(ctx, d)
+                    return@thread
+                }
+
+                // 2. Partition into N segments (at least 256 KB per segment) and launch all N threads at once!
+                val nSeg = wantThreads.coerceAtMost((total / (256L * 1024L)).toInt().coerceAtLeast(2))
+                val segSize = (total + nSeg - 1L) / nSeg
+                val segProgress = FloatArray(nSeg)
+                val totalWritten = java.util.concurrent.atomic.AtomicLong(0L)
+                val activeConns = java.util.concurrent.atomic.AtomicInteger(0)
+                val failed = java.util.concurrent.atomic.AtomicBoolean(false)
+
+                main.post {
+                    d.total = total
+                    d.written = 0L
+                    d.segments.clear()
+                    repeat(nSeg) { d.segments.add(0f) }
+                }
+
+                val raf = java.io.RandomAccessFile(outFile, "rw")
+                raf.setLength(total)
+                val channel = raf.channel
+                val pool = java.util.concurrent.Executors.newFixedThreadPool(nSeg)
+                d.pool = pool
+
+                // Progress reporter loop on a lightweight daemon thread
+                val doneLatch = java.util.concurrent.CountDownLatch(nSeg)
+                val reporter = thread(name = "idm-ui-${d.id}", isDaemon = true) {
+                    var lastTime = System.currentTimeMillis()
+                    var lastBytes = 0L
+                    while (doneLatch.count > 0 && !d.cancel && !failed.get()) {
+                        try { Thread.sleep(300) } catch (_: InterruptedException) { break }
+                        val now = System.currentTimeMillis()
+                        val w = totalWritten.get()
+                        val dt = (now - lastTime).coerceAtLeast(1L)
+                        val bps = ((w - lastBytes) * 1000L) / dt
+                        lastTime = now
+                        lastBytes = w
+                        val cn = activeConns.get()
+                        val spd = android.text.format.Formatter.formatShortFileSize(ctx, bps.coerceAtLeast(0L)) + "/s"
+                        val etaStr = if (total > w && bps > 0) {
+                            val sec = (total - w) / bps
+                            if (sec >= 60) "${sec / 60}m${sec % 60}s" else "${sec}s"
+                        } else ""
+                        val snap = segProgress.copyOf()
+                        main.post {
+                            d.written = w
+                            d.connections = cn
+                            d.speed = spd
+                            d.eta = etaStr
+                            if (d.segments.size == snap.size) {
+                                for (k in snap.indices) d.segments[k] = snap[k]
+                            }
+                        }
+                        Notifier.progress(ctx, d.id, d.name, if (total > 0) (w.toFloat() / total).coerceIn(0f, 1f) else -1f)
+                    }
+                }
+
+                // Launch all N segment workers immediately (true IDM parallel downloading from t=0)
+                for (i in 0 until nSeg) {
+                    val segStart = i * segSize
+                    val segEnd = minOf(total - 1L, segStart + segSize - 1L)
+                    if (segStart > segEnd) {
+                        segProgress[i] = 1f
+                        doneLatch.countDown()
+                        continue
+                    }
+                    val segTotal = segEnd - segStart + 1L
+                    pool.execute {
+                        var pos = segStart
+                        var ok = false
+                        var attempt = 0
+                        activeConns.incrementAndGet()
+                        try {
+                            while (attempt < 4 && !d.cancel && !failed.get() && pos <= segEnd) {
+                                attempt++
+                                var conn: java.net.HttpURLConnection? = null
+                                try {
+                                    conn = (java.net.URL(finalUrl).openConnection() as java.net.HttpURLConnection).apply {
+                                        instanceFollowRedirects = true
+                                        connectTimeout = 15_000
+                                        readTimeout = 25_000
+                                        setRequestProperty("User-Agent", ua)
+                                        setRequestProperty("Accept", "*/*")
+                                        setRequestProperty("Accept-Encoding", "identity")
+                                        setRequestProperty("Range", "bytes=$pos-$segEnd")
+                                        if (cookie.isNotBlank()) setRequestProperty("Cookie", cookie)
+                                        if (!d.referrer.isNullOrBlank() && d.referrer.startsWith("http")) setRequestProperty("Referer", d.referrer)
+                                    }
+                                    val code = conn.responseCode
+                                    if (code != 206) {
+                                        if (attempt >= 4) break
+                                        Thread.sleep(500L * attempt)
+                                        continue
+                                    }
+                                    conn.inputStream.use { inp ->
+                                        val buf = ByteArray(64 * 1024)
+                                        while (!d.cancel && !failed.get() && pos <= segEnd) {
+                                            val want = minOf(buf.size.toLong(), segEnd - pos + 1L).toInt()
+                                            val n = inp.read(buf, 0, want)
+                                            if (n < 0) break
+                                            val bb = java.nio.ByteBuffer.wrap(buf, 0, n)
+                                            var writtenNow = 0
+                                            while (bb.hasRemaining()) {
+                                                writtenNow += channel.write(bb, pos + writtenNow)
+                                            }
+                                            pos += n
+                                            totalWritten.addAndGet(n.toLong())
+                                            segProgress[i] = ((pos - segStart).toFloat() / segTotal).coerceIn(0f, 1f)
+                                        }
+                                    }
+                                    if (pos > segEnd) { ok = true; break }
+                                } catch (_: Exception) {
+                                    if (!d.cancel && !failed.get() && attempt < 4) runCatching { Thread.sleep(500L * attempt) }
+                                } finally {
+                                    conn?.disconnect()
+                                }
+                            }
+                            if (!ok && !d.cancel) failed.set(true)
+                        } finally {
+                            activeConns.decrementAndGet()
+                            doneLatch.countDown()
+                        }
+                    }
+                }
+
+                doneLatch.await()
+                pool.shutdownNow()
+                d.pool = null
+                reporter.interrupt()
+                runCatching { channel.close() }
+                runCatching { raf.close() }
+
+                if (d.cancel) {
+                    runCatching { workDir.deleteRecursively() }
+                    main.post { if (active[d.id] === d) { d.state = State.Paused; d.segments.clear(); persistActive() } }
+                    Notifier.cancel(ctx, d.id)
+                    return@thread
+                }
+
+                val actualLen = if (outFile.exists()) outFile.length() else 0L
+                val looksLikeHtml = !d.mime.contains("html", true) && !d.name.endsWith(".html", true) && !d.name.endsWith(".htm", true) && isHtmlFile(outFile)
+                if (!failed.get() && actualLen == total && !looksLikeHtml) {
+                    val dest = target(ctx, d)
+                    ctx.contentResolver.openOutputStream(dest, "wt")!!.use { o ->
+                        outFile.inputStream().use { it.copyTo(o, 128 * 1024) }
+                    }
+                    d.total = actualLen
+                    d.written = actualLen
+                    runCatching { workDir.deleteRecursively() }
+                    main.post { d.segments.clear(); finish(ctx, d, notify = true) }
+                    return@thread
+                }
+
+                // If parallel range failed mid-way, fall back to aria2-next or GeckoView cleanly.
+                runCatching { workDir.deleteRecursively() }
+                d.written = 0L
+                d.total = expectedTotal
+                main.post { d.segments.clear() }
+                if (canUseAria2(ctx, d.url)) startAria2(ctx, d) else fallbackToGecko(ctx, d)
+            } catch (_: Exception) {
+                d.pool?.shutdownNow()
+                d.pool = null
+                runCatching { workDir.deleteRecursively() }
+                if (d.cancel) {
+                    main.post { if (active[d.id] === d) { d.state = State.Paused; d.segments.clear(); persistActive() } }
+                    Notifier.cancel(ctx, d.id)
+                } else {
+                    d.written = 0L
+                    d.total = expectedTotal
+                    main.post { d.segments.clear() }
+                    if (canUseAria2(ctx, d.url)) startAria2(ctx, d) else fallbackToGecko(ctx, d)
+                }
+            }
         }
     }
 
@@ -448,6 +702,8 @@ object Downloads {
         d.cancel = true
         runCatching { d.proc?.destroy() }
         d.proc = null
+        runCatching { d.pool?.shutdownNow() }
+        d.pool = null
     }
 
     /**
@@ -495,9 +751,14 @@ object Downloads {
         d.cancel = true
         runCatching { d.proc?.destroy() }
         d.proc = null
+        runCatching { d.pool?.shutdownNow() }
+        d.pool = null
         active.remove(d.id); persistActive()
         Notifier.cancel(ctx, d.id)
-        thread { runCatching { File(ctx.cacheDir, "aria2_${d.id}").deleteRecursively() } }
+        thread {
+            runCatching { File(ctx.cacheDir, "aria2_${d.id}").deleteRecursively() }
+            runCatching { File(ctx.cacheDir, "idm_${d.id}").deleteRecursively() }
+        }
         d.uri?.let { u -> thread { runCatching { ctx.contentResolver.delete(Uri.parse(u), null, null) } } }
     }
 
