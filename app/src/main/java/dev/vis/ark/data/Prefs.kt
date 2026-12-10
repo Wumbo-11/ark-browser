@@ -129,6 +129,7 @@ object Prefs {
     var sleepAfter by Pref("sleepAfter", 1)        // put idle tabs to sleep after: 0 five minutes, 1 half an hour, 2 two hours, 3 never
     var closeAfter by Pref("closeAfter", 0)        // close tabs not used for: 0 never, 1 a day, 2 a week, 3 a month
     var preconnect by Pref("preconnect", true)     // open the connection to a site while its address is still being typed
+    var tabGrid by Pref("tabGrid", true)           // Chrome-style compact grid view by default in tab switcher
     var tabGrouping by Pref("tabGrouping", true)   // Chrome-style tab groups in the tab switcher
     var autoNextPage by Pref("autoNextPage", false) // auto-load and append the next page while scrolling
     var aria2Enabled by Pref("aria2Enabled", true) // use bundled aria2-next for multi-thread HTTP(S) downloads

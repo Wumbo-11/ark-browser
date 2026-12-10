@@ -72,7 +72,7 @@ import kotlin.math.roundToInt
 fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: () -> Unit) {
     val cs = MaterialTheme.colorScheme
     var privateMode by rememberSaveable { mutableStateOf(Browser.current?.private == true) }
-    var grid by rememberSaveable { mutableStateOf(false) }
+    val grid = dev.vis.ark.data.Prefs.tabGrid
     var searching by rememberSaveable { mutableStateOf(false) }
     var query by rememberSaveable { mutableStateOf("") }
     val needle = query.trim()
@@ -202,6 +202,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         LazyVerticalGrid(
                             GridCells.Adaptive(160.dp), contentPadding = PaddingValues(16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize(),
                         ) {
                             items(entries, key = { item ->
                                 when (item) {
@@ -228,6 +229,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                         LazyVerticalGrid(
                             GridCells.Adaptive(160.dp), contentPadding = PaddingValues(16.dp),
                             horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(16.dp),
+                            modifier = Modifier.fillMaxSize(),
                         ) {
                             items(list, key = { it.id }) { t ->
                                 TabCard(t, compact = true, onOpen = { Browser.select(t); onClose() }, onCloseTab = { Browser.close(t) }, onSpace = { moving = t }, onGroup = if (useGroups) {{ groupingTab = t }} else null)
@@ -267,7 +269,7 @@ fun TabSwitcher(onClose: () -> Unit, onNewTab: (Boolean) -> Unit, onSettings: ()
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    IconButton(onClick = { grid = !grid }, modifier = Modifier.size(56.dp)) {
+                    IconButton(onClick = { dev.vis.ark.data.Prefs.tabGrid = !grid }, modifier = Modifier.size(56.dp)) {
                         MIcon(if (grid) Sym.ViewCarousel else Sym.GridView, if (grid) "Card view" else "Grid view", Modifier.size(28.dp))
                     }
                 }

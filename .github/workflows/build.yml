@@ -32,20 +32,36 @@ jobs:
           chmod +x app/src/main/jniLibs/arm64-v8a/libaria2next.so
           ls -lh app/src/main/jniLibs/arm64-v8a/libaria2next.so
 
-      - name: Generate release signing key
+      - name: Setup persistent release signing key
+        env:
+          ARK_KEYSTORE_B64: ${{ secrets.ARK_KEYSTORE_B64 }}
         run: |
           mkdir -p "$HOME/.ark-signing"
-          keytool -genkeypair -v \
-            -keystore "$HOME/.ark-signing/ark.jks" \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -alias ark \
-            -storepass arkforkpass -keypass arkforkpass \
-            -dname "CN=ArkFork, OU=Dev, O=ArkFork, L=ID, ST=ID, C=ID"
+          if [ -n "$ARK_KEYSTORE_B64" ]; then
+            echo "$ARK_KEYSTORE_B64" | base64 -d > "$HOME/.ark-signing/ark.jks"
+            echo "KEY_CREATED=false" >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore "$HOME/.ark-signing/ark.jks" \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -alias ark \
+              -storepass arkforkpass -keypass arkforkpass \
+              -dname "CN=ArkFork, OU=Dev, O=ArkFork, L=ID, ST=ID, C=ID"
+            echo "KEY_CREATED=true" >> "$GITHUB_ENV"
+          fi
           cat <<EOF > "$HOME/.ark-signing/signing.properties"
           new.store=$HOME/.ark-signing/ark.jks
           new.alias=ark
           new.pass=arkforkpass
           EOF
+
+      - name: Upload initial keystore (one-time setup)
+        if: env.KEY_CREATED == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ark-keystore-init
+          path: ~/.ark-signing/ark.jks
+          retention-days: 1
 
       - name: Build ARM64 Release APK
         run: |
