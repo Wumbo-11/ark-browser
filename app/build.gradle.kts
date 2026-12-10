@@ -32,8 +32,8 @@ android {
         applicationId = "dev.vis.ark"
         minSdk = 26
         targetSdk = 36
-        versionCode = 33
-        versionName = "1.8.2-mod5"
+        versionCode = 34
+        versionName = "1.8.2-mod6"
         buildConfigField("String", "UPDATE_REPO", "\"visiuun/ark-browser\"")
         // SHA-256 of Ark's release signing certificate. The updater won't install an APK signed with anything else,
         // even one that came from the right GitHub repository.
@@ -111,6 +111,7 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.4")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+    implementation("com.squareup.okhttp3:okhttp:4.12.0")
 
     // On-device tests: ./gradlew connectedX64DebugAndroidTest (emulator) or connectedArm64DebugAndroidTest (phone)
     androidTestImplementation("junit:junit:4.13.2")

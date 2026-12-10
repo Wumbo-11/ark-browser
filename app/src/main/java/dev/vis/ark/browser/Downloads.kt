@@ -107,11 +107,13 @@ object Downloads {
         Prefs.putString("downloads", arr.toString())
     }
 
+    internal fun persistActiveNow() = persistActive()
+
     private fun persistActive() {
         val arr = JSONArray()
-        active.values.filter { !it.private && it.resumable && it.uri != null }.forEach {
+        active.values.filter { !it.private && it.resumable && (it.uri != null || IdmDownloader.hasState(Browser.app, it.id)) }.forEach {
             arr.put(JSONObject().put("id", it.id).put("name", it.name).put("url", it.url).put("mime", it.mime).put("referrer", it.referrer ?: "")
-                .put("total", it.total).put("written", it.written).put("uri", it.uri).put("state", it.state.name))
+                .put("total", it.total).put("written", it.written).put("uri", it.uri ?: "").put("state", it.state.name))
         }
         Prefs.putString("downloadsActive", arr.toString())
     }
@@ -163,10 +165,41 @@ object Downloads {
         val isHttp = r.uri.startsWith("http://") || r.uri.startsWith("https://")
         if (!tiny && Prefs.aria2Enabled && isHttp) {
             thread(name = "close-gecko-body") { runCatching { body.close() } }
-            startMultiThread(ctx, d)
+            IdmDownloader.start(ctx, d)
         } else {
             start(ctx, d, body, append = false)
         }
+    }
+
+    internal fun completeExternal(ctx: Context, d: Active, outFile: File, workDir: File) {
+        try {
+            val dest = target(ctx, d)
+            val len = outFile.length()
+            ctx.contentResolver.openOutputStream(dest, "wt")!!.use { o ->
+                outFile.inputStream().use { it.copyTo(o, 128 * 1024) }
+            }
+            d.total = len
+            d.written = len
+            runCatching { workDir.deleteRecursively() }
+            main.post { d.segments.clear(); finish(ctx, d, notify = true) }
+        } catch (e: Exception) {
+            runCatching { workDir.deleteRecursively() }
+            main.post {
+                if (active[d.id] === d) {
+                    d.segments.clear()
+                    d.state = State.Failed; persistActive()
+                    Browser.host?.snack("Failed to save ${d.name}: ${e.message}")
+                }
+            }
+            Notifier.cancel(ctx, d.id)
+        }
+    }
+
+    internal fun fallbackFromIdm(ctx: Context, d: Active, expectedTotal: Long) {
+        d.written = 0L
+        d.total = expectedTotal
+        main.post { d.segments.clear() }
+        if (canUseAria2(ctx, d.url)) startAria2(ctx, d) else fallbackToGecko(ctx, d)
     }
 
     /**
@@ -419,7 +452,7 @@ object Downloads {
         }
     }
 
-    private fun isHtmlFile(f: File): Boolean {
+    internal fun isHtmlFile(f: File): Boolean {
         if (!f.exists() || f.length() == 0L) return false
         return runCatching {
             val head = ByteArray(512)
@@ -702,8 +735,7 @@ object Downloads {
         d.cancel = true
         runCatching { d.proc?.destroy() }
         d.proc = null
-        runCatching { d.pool?.shutdownNow() }
-        d.pool = null
+        IdmDownloader.pause(d)
     }
 
     /**
@@ -712,6 +744,10 @@ object Downloads {
      */
     fun resume(ctx: Context, d: Active) {
         if (!d.resumable || d.state == State.Running) return
+        if (IdmDownloader.hasState(ctx, d.id)) {
+            IdmDownloader.start(ctx, d)
+            return
+        }
         if (canUseAria2(ctx, d.url) && File(ctx.cacheDir, "aria2_${d.id}").exists()) {
             startAria2(ctx, d)
             return
@@ -751,14 +787,10 @@ object Downloads {
         d.cancel = true
         runCatching { d.proc?.destroy() }
         d.proc = null
-        runCatching { d.pool?.shutdownNow() }
-        d.pool = null
+        IdmDownloader.discard(ctx, d)
         active.remove(d.id); persistActive()
         Notifier.cancel(ctx, d.id)
-        thread {
-            runCatching { File(ctx.cacheDir, "aria2_${d.id}").deleteRecursively() }
-            runCatching { File(ctx.cacheDir, "idm_${d.id}").deleteRecursively() }
-        }
+        thread { runCatching { File(ctx.cacheDir, "aria2_${d.id}").deleteRecursively() } }
         d.uri?.let { u -> thread { runCatching { ctx.contentResolver.delete(Uri.parse(u), null, null) } } }
     }
 
