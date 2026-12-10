@@ -2,30 +2,42 @@
 
 <img src="docs/icon.svg" width="112" alt="Ark browser icon" />
 
-# Ark: a fast, private Android browser with the Arc layout
+# Ark Browser (Modded Fork)
+
+> **Based on [Ark](https://github.com/visiuun/ark-browser) by [visiuun](https://github.com/visiuun).**
+> This is an unofficial noncommercial fork of Ark Browser that adds true edge-to-edge notch display support, Chrome-style Tab Groups, built-in Auto-Load Next Page, and a bundled `aria2-next` multi-thread downloader.
 
 **An Arc Search–style web browser for Android, built on Firefox's GeckoView engine, in Material 3 Expressive.**
-Built-in ad blocker, Firefox add-ons, AI summaries, spaces, profiles and installable web apps. No ads, no tracking, no account.
+Built-in ad blocker, Firefox add-ons, AI summaries, spaces, tab groups, profiles, auto-pager, bundled `aria2-next` downloader, and installable web apps. No ads, no tracking, no account.
 
-<a href="https://github.com/visiuun/ark-browser/releases/latest/download/Ark.apk">
-  <img src="https://img.shields.io/badge/Download-APK-white?style=for-the-badge&logo=android&logoColor=black&labelColor=white&color=black" alt="Download the Ark browser APK for Android">
-</a>
+<br>
 
-<br><br>
-
-<img src="https://img.shields.io/github/v/release/visiuun/ark-browser?style=flat-square&color=8E3F63&label=release" alt="Latest release">
-<img src="https://img.shields.io/badge/Android-8.0%2B-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+">
+<img src="https://img.shields.io/badge/Based%20on-visiuun%2Fark--browser-8E3F63?style=flat-square" alt="Based on visiuun/ark-browser">
+<img src="https://img.shields.io/badge/Android-8.0%2B%20(arm64)-3ddc84?style=flat-square&logo=android&logoColor=white" alt="Android 8.0+ arm64">
 <img src="https://img.shields.io/badge/engine-GeckoView%20(Firefox)-ff7139?style=flat-square&logo=firefox&logoColor=white" alt="GeckoView (Firefox engine)">
+<img src="https://img.shields.io/badge/downloader-aria2--next%20(up%20to%2032x)-00897B?style=flat-square" alt="aria2-next multi-thread downloader">
 <img src="https://img.shields.io/badge/license-PolyForm%20Noncommercial%20%2B%20credit-black?style=flat-square" alt="PolyForm Noncommercial 1.0.0 + Ark terms">
-<img src="https://img.shields.io/badge/written%20in-Kotlin%20%2B%20Compose-black?style=flat-square" alt="Kotlin + Jetpack Compose">
 
 </div>
 
 <br>
 
+## What's New in This Fork
+
+| Feature | Description | Where to Configure |
+|---|---|---|
+| **No Notch Black Bar (True Edge-to-Edge)** | Removes the solid top status-bar spacer in `Root.kt` and enables `LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES` / `ALWAYS` in `MainActivity.kt` & `values-v28/themes.xml` so content flows seamlessly into the display cutout on notched phones (Android 9+). | Active by default |
+| **Chrome-Style Tab Groups** | Organize tabs into named, coloured folders directly inside the Tab Switcher. Long-press any tab card (or tap the folder icon) to create/assign a group. In Grid view, groups render as 2×2 preview folders you can open, rename, recolour, add tabs into, or ungroup. Groups persist across sessions. | **Settings → Tabs & speed → Tab groups** |
+| **Auto-Load Next Page** | Lightweight, mobile-optimized built-in auto-pager inside Ark's WebExtension (`assets/ark/content.js`). Automatically detects `rel="next"`, Next/Selanjutnya buttons, and numbered pagination, then fetches and appends the next page seamlessly as you scroll. | **Settings → Sites → Auto-load next page** |
+| **Bundled `aria2-next` Multi-Thread Downloader** | Embeds the official [`AnInsomniacy/aria2-next`](https://github.com/AnInsomniacy/aria2-next) (`android-arm64`) binary directly inside the APK (`jniLibs/arm64-v8a/libaria2next.so`) — no Termux or external app required. Supports **8 / 16 / 32 threads** (`--split` & `--max-connection-per-server`), pause/resume, and automatic fallback to GeckoView's native downloader for authenticated/cookie-protected or `blob:` downloads. | **Settings → Downloads (aria2-next)** |
+
+> **Installation note:** Because this fork is signed with a different key than upstream `visiuun/ark-browser`, uninstall the original Ark Browser before installing an APK built from this fork. You can build signed `arm64-v8a` APKs directly via the included GitHub Actions workflow (`.github/workflows/build.yml`).
+
+---
+
 <img src="docs/screenshots/hero.png" alt="Ark browser for Android in OLED black: home screen with weather and pins, a web page, the Arc-style menu, settings with profiles and accent colours, and the card tab switcher" width="100%" />
 
-**Contents:** [At a glance](#at-a-glance) · [Features](#features) · [The layout](#the-layout) · [Everything works](#everything-works) · [AI](#ai-summaries-and-browse-for-me) · [Spaces and profiles](#spaces-and-profiles) · [Web apps](#installable-web-apps) · [Privacy](#privacy) · [FAQ](#faq) · [Build](#build) · [License](#license)
+**Contents:** [What's New in This Fork](#whats-new-in-this-fork) · [At a glance](#at-a-glance) · [Features](#features) · [The layout](#the-layout) · [Everything works](#everything-works) · [AI](#ai-summaries-and-browse-for-me) · [Spaces and profiles](#spaces-and-profiles) · [Web apps](#installable-web-apps) · [Privacy](#privacy) · [FAQ](#faq) · [Build](#build) · [Credits](#credits) · [License](#license)
 
 ## At a glance
 
@@ -213,6 +225,8 @@ Requires JDK 17 and the Android SDK (compileSdk 37). Release signing is read fro
 
 ## Credits
 
+- **Based on [Ark](https://github.com/visiuun/ark-browser) by [visiuun](https://github.com/visiuun)** (original browser, architecture, and Material 3 Expressive UI)
+- [aria2-next](https://github.com/AnInsomniacy/aria2-next) by AnInsomniacy: bundled multi-thread download engine (GPL-2.0)
 - [Mozilla GeckoView](https://mozilla.github.io/geckoview/): the Firefox web engine (MPL 2.0)
 - [uBlock Origin](https://github.com/gorhill/uBlock) by Raymond Hill: bundled ad blocker (GPL 3.0)
 - [Dark Reader](https://github.com/darkreader/darkreader): bundled website darkening (MIT)
